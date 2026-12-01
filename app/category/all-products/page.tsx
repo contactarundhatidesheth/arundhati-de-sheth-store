@@ -261,13 +261,14 @@ export default function CategoryAllProductsPage() {
             loop
             muted
             playsInline
+            preload="metadata"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', zIndex: 0 }}
           >
             <source src={activeHeroVideo} type="video/mp4" />
           </video>
         ) : (
           <Image
-            src={activeHeroImage}
+            src={getOptimizedImageUrl(activeHeroImage, { width: 1600, resize: 'cover' })}
             alt={step === 'collection' ? 'Explore Collections' : collectionLabel}
             fill
             priority
@@ -350,13 +351,14 @@ export default function CategoryAllProductsPage() {
                         loop
                         muted
                         playsInline
+                        preload="metadata"
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       >
                         <source src={cardVideo} type="video/mp4" />
                       </video>
                     ) : (
                       <Image
-                        src={cardImage}
+                        src={getOptimizedImageUrl(cardImage, { width: 800, resize: 'cover' })}
                         alt={col.label}
                         fill
                         sizes="(max-width: 768px) 100vw, 50vw"

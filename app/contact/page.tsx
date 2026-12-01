@@ -10,6 +10,7 @@ import { Section } from '@/components/ui/Section';
 import { Container } from '@/components/ui/Container';
 import { FadeInSection } from '@/components/ui/FadeInSection';
 import { useCMSData } from '@/hooks/useCMSData';
+import { getOptimizedImageUrl } from '@/lib/images';
 
 export default function ContactPage() {
   const { data } = useCMSData();
@@ -96,7 +97,7 @@ export default function ContactPage() {
         }}
       >
         <Image
-          src={contactBanner || '/images/contact%20picture%20.jpg'}
+          src={getOptimizedImageUrl(contactBanner, { width: 1600, resize: 'cover' }) || '/images/contact%20picture%20.jpg'}
           alt="Arundhati De-Sheth Atelier"
           fill
           priority

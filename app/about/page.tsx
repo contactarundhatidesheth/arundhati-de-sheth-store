@@ -200,7 +200,7 @@ export default function AboutPage() {
                 </video>
               ) : (
                 <img
-                  src={portraitImageUrl}
+                  src={getOptimizedImageUrl(portraitImageUrl, { width: 1000, resize: 'cover' })}
                   alt="Arundhati De-Sheth"
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   onError={(e) => { (e.target as HTMLImageElement).src = 'https://cdn.shopify.com/s/files/1/0793/9247/3397/files/DSC00807.jpg?v=1744025659'; }}
@@ -225,7 +225,7 @@ export default function AboutPage() {
       <div style={{ position: 'relative', width: '100%', height: 'clamp(380px, 70vh, 850px)', minHeight: '380px', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 'clamp(60px, 8vw, 120px)' }}>
         {aboutImageUrl && !aboutBanner?.link ? (
           <img
-            src={aboutImageUrl}
+            src={getOptimizedImageUrl(aboutImageUrl, { width: 1600, resize: 'cover' })}
             alt="About Arundhati De-Sheth"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
@@ -236,6 +236,7 @@ export default function AboutPage() {
             autoPlay
             loop
             playsInline
+            preload="metadata"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           >
             <source src={aboutVideoUrl} type="video/mp4" />
@@ -343,7 +344,7 @@ export default function AboutPage() {
                 </video>
               ) : (
                 <img
-                  src={confluenceImageUrl}
+                  src={getOptimizedImageUrl(confluenceImageUrl, { width: 1400, resize: 'cover' })}
                   alt="Jewellery Confluence"
                   style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 25%' }}
                 />

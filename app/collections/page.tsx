@@ -107,13 +107,14 @@ export default function CollectionsPage() {
               loop
               muted
               playsInline
+              preload="metadata"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             >
               <source src={heroVideo} type="video/mp4" />
             </video>
           ) : (
             <Image
-              src={heroImage}
+              src={getOptimizedImageUrl(heroImage, { width: 1600, resize: 'cover' })}
               alt="High Jewellery Collection"
               fill
               priority

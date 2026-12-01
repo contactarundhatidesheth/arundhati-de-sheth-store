@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Database, Product, Catalogue, Blog, Testimonial } from '@/lib/db';
+import { Database } from '@/lib/db';
 
-// Fallback data is empty initially
 const defaultData: Database = {
   products: [],
   catalogues: [],
   blogs: [],
   testimonials: [],
   timelineEvents: [],
+  pageSections: [],
+  youtubeVideos: [],
+  seenOnFeatures: [],
   analytics: {
     visitors: 0,
     whatsappClicks: 0,
@@ -17,21 +19,54 @@ const defaultData: Database = {
   }
 };
 
+let cachedCMSData: Database | null = null;
+let cachedAt = 0;
+let inFlightRequest: Promise<Database> | null = null;
+const CACHE_TTL_MS = 60 * 1000;
+
 export function useCMSData() {
-  const [data, setData] = useState<Database>(defaultData);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<Database>(cachedCMSData || defaultData);
+  const [loading, setLoading] = useState(!cachedCMSData);
 
   useEffect(() => {
-    fetch(`/api/db?t=${Date.now()}`)
-      .then(res => res.json())
+    let active = true;
+    const now = Date.now();
+    if (cachedCMSData && now - cachedAt < CACHE_TTL_MS) {
+      setData(cachedCMSData);
+      setLoading(false);
+      return;
+    }
+
+    if (!inFlightRequest) {
+      inFlightRequest = fetch('/api/db')
+        .then(res => res.json())
+        .then(json => {
+          if (json && !json.error) {
+            cachedCMSData = json;
+            cachedAt = Date.now();
+          }
+          inFlightRequest = null;
+          return json;
+        })
+        .catch(err => {
+          inFlightRequest = null;
+          throw err;
+        });
+    }
+
+    inFlightRequest
       .then(json => {
-        setData(json);
-        setLoading(false);
+        if (active && json && !json.error) {
+          setData(json);
+          setLoading(false);
+        }
       })
       .catch(err => {
         console.error('Failed to load CMS data', err);
-        setLoading(false);
+        if (active) setLoading(false);
       });
+
+    return () => { active = false; };
   }, []);
 
   return { data, loading };
