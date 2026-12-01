@@ -28,13 +28,13 @@ export async function POST(req: Request) {
         const body = await req.json().catch(() => ({}));
         const { name, email, phone, subject, message, honeypot, formLoadedAt, challengeId, challengeAnswer, challengeHash } = body;
 
-        // Verify cryptographic human challenge if present or required
-        if (challengeId && challengeHash) {
-            const isHuman = verifyChallengeAnswer(challengeId, challengeAnswer, challengeHash);
-            if (!isHuman) {
-                console.warn(`[AntiSpam] Failed math challenge from IP ${clientIp} (challengeId: ${challengeId})`);
-                return NextResponse.json({ success: true, messageId: 'received' });
-            }
+        // Enforce cryptographic human challenge unconditionally so bots cannot omit fields to bypass
+        if (!challengeId || !challengeHash || !verifyChallengeAnswer(challengeId, challengeAnswer, challengeHash)) {
+            console.warn(`[AntiSpam] Missing or failed math challenge from IP ${clientIp}`);
+            return NextResponse.json(
+                { error: 'Please answer the human verification question accurately.' },
+                { status: 400 }
+            );
         }
 
         // 2. Anti-Spam Validation (Honeypot, Timing, Heuristic, Email syntax)

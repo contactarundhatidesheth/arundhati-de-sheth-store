@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { createClient } from '@/utils/supabase/server';
 import { RAZORPAY_WEBHOOK_SECRET } from '@/lib/config/razorpay';
 
 export async function POST(req: Request) {
@@ -25,7 +24,6 @@ export async function POST(req: Request) {
 
         const event = JSON.parse(bodyText);
 
-        // Handle the event
         const { getSupabaseAdmin } = await import('@/utils/supabase-admin');
         const supabase = getSupabaseAdmin();
         if (event.event === 'payment.captured' || event.event === 'order.paid') {
@@ -33,49 +31,51 @@ export async function POST(req: Request) {
             const orderId = paymentEntity.order_id;
             const paymentId = paymentEntity.id;
 
-            // Fetch existing order to check status and data
-            const { data: existingOrder } = await supabase
-                .from('orders')
-                .select('*')
-                .eq('razorpay_order_id', orderId)
-                .maybeSingle();
-
-            const wasAlreadyPaid = existingOrder?.status === 'Paid';
-
-            // Update the database
-            const { error } = await supabase
+            // Atomic conditional update: only transition non-Paid -> Paid once
+            const { data: transitionedOrders, error } = await supabase
                 .from('orders')
                 .update({
                     razorpay_payment_id: paymentId,
                     status: 'Paid'
                 })
-                .eq('razorpay_order_id', orderId);
+                .eq('razorpay_order_id', orderId)
+                .neq('status', 'Paid')
+                .select('*');
 
             if (error) {
                 console.error('Webhook Db Error:', error);
                 return NextResponse.json({ error: 'Failed DB Update' }, { status: 500 });
             }
 
+            const orderToNotify = transitionedOrders?.[0] || null;
+
             // If verify-payment didn't fire first (e.g. user closed window immediately), dispatch emails from webhook
-            if (!wasAlreadyPaid && existingOrder) {
+            if (orderToNotify) {
                 try {
                     const { sendOrderConfirmation, sendAdminOrderAlert } = await import('@/lib/email');
                     const orderDetails = {
-                        orderId: existingOrder.id,
+                        orderId: orderToNotify.id,
                         razorpayOrderId: orderId,
                         razorpayPaymentId: paymentId,
-                        customerEmail: existingOrder.user_email,
-                        customerPhone: existingOrder.user_phone,
-                        customerName: existingOrder.shipping_address?.name || '',
-                        amount: existingOrder.amount,
-                        shippingAddress: existingOrder.shipping_address,
-                        items: existingOrder.items
+                        customerEmail: orderToNotify.user_email,
+                        customerPhone: orderToNotify.user_phone,
+                        customerName: orderToNotify.shipping_address?.name || '',
+                        amount: orderToNotify.amount,
+                        shippingAddress: orderToNotify.shipping_address,
+                        items: orderToNotify.items
                     };
 
-                    await Promise.allSettled([
+                    const [custRes, adminRes] = await Promise.allSettled([
                         sendOrderConfirmation(orderDetails),
                         sendAdminOrderAlert(orderDetails)
                     ]);
+
+                    if (custRes.status === 'rejected') {
+                        console.error('Webhook customer email failed:', custRes.reason);
+                    }
+                    if (adminRes.status === 'rejected') {
+                        console.error('Webhook admin alert failed:', adminRes.reason);
+                    }
                 } catch (emailErr) {
                     console.error('Email dispatch error in Razorpay webhook:', emailErr);
                 }

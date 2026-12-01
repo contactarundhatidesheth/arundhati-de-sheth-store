@@ -1,7 +1,7 @@
 import React from 'react';
 import { getSupabaseAdmin } from '@/utils/supabase-admin';
 import { revalidatePath } from 'next/cache';
-import { sendOrderTrackingEmail } from '@/lib/email';
+import { sendOrderTrackingEmail, sendOrderConfirmation, sendAdminOrderAlert } from '@/lib/email';
 export const dynamic = 'force-dynamic';
 
 export default async function OrdersAdminPage() {
@@ -135,7 +135,34 @@ export default async function OrdersAdminPage() {
                     <input name="trackingNumber" defaultValue={order.shipping_address?.tracking_number || ''} placeholder="Docket Tracking Number" style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem', width: '200px' }} />
                     <button type="submit" style={{ padding: '6px 16px', background: '#000', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '0.85rem' }}>Update</button>
                   </form>
-                  <p style={{ fontSize: '1.2rem', fontWeight: 600 }}>₹{order.amount.toLocaleString('en-IN')}</p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {order.status !== 'Pending' && (
+                      <form action={async () => {
+                        "use server";
+                        const details = {
+                          orderId: order.id,
+                          razorpayOrderId: order.razorpay_order_id,
+                          razorpayPaymentId: order.razorpay_payment_id,
+                          customerEmail: order.user_email,
+                          customerPhone: order.user_phone,
+                          customerName: order.shipping_address?.name || '',
+                          amount: order.amount,
+                          shippingAddress: order.shipping_address,
+                          items: order.items
+                        };
+                        await Promise.allSettled([
+                          sendOrderConfirmation(details),
+                          sendAdminOrderAlert(details)
+                        ]);
+                        revalidatePath('/admin/orders');
+                      }}>
+                        <button type="submit" style={{ padding: '6px 12px', background: '#fff', color: '#111', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', fontSize: '0.8rem' }}>
+                          Resend Order Emails
+                        </button>
+                      </form>
+                    )}
+                    <p style={{ fontSize: '1.2rem', fontWeight: 600, margin: 0 }}>₹{order.amount.toLocaleString('en-IN')}</p>
+                  </div>
                 </div>
               </div>
 

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getSupabaseAdmin } from '@/utils/supabase-admin';
 import { sendNewsletterWelcome } from '@/lib/email';
 import { checkRateLimit } from '@/lib/anti-spam';
 
@@ -7,7 +7,8 @@ const DISPOSABLE_DOMAINS = [
     'mailinator.com', 'tempmail.com', 'guerrillamail.com', '10minutemail.com',
     'yopmail.com', 'trashmail.com', 'sharklasers.com', 'throwawaymail.com',
     'getairmail.com', 'dispostable.com', 'fakemailgenerator.com', 'mytemp.email',
-    'burnermail.io', 'dropmail.me', 'temp-mail.org', 'crazymailing.com'
+    'burnermail.io', 'dropmail.me', 'temp-mail.org', 'crazymailing.com',
+    'gmx.de', 'web.de', 'fayman.us', 'sakoutisdisposal.com'
 ];
 
 export async function POST(req: Request) {
@@ -26,10 +27,18 @@ export async function POST(req: Request) {
         }
 
         const body = await req.json().catch(() => ({}));
-        const { email, honeypot } = body;
+        const { email, honeypot, formLoadedAt } = body;
 
-        // 1. Honeypot check: If the hidden honeypot field has any value, bot triggered
+        // 1. Honeypot check
         if (honeypot && typeof honeypot === 'string' && honeypot.trim().length > 0) {
+            return NextResponse.json({ success: true, message: 'Successfully subscribed to the newsletter!' });
+        }
+
+        // 2. Time-gate check: reject bots hitting the API directly without loading Footer form
+        const loadedNum = Number(formLoadedAt);
+        const elapsed = !isNaN(loadedNum) && loadedNum > 0 ? Date.now() - loadedNum : 0;
+        if (!formLoadedAt || elapsed < 1500 || elapsed > 48 * 60 * 60 * 1000) {
+            // Silently absorb direct script/bot requests so they cannot abuse our sender reputation
             return NextResponse.json({ success: true, message: 'Successfully subscribed to the newsletter!' });
         }
 
@@ -45,11 +54,10 @@ export async function POST(req: Request) {
 
         const domain = trimmedEmail.split('@')[1] || '';
         if (DISPOSABLE_DOMAINS.includes(domain)) {
-            // Silently absorb disposable bot emails without dispatching Graph API emails
             return NextResponse.json({ success: true, message: 'Successfully subscribed to the newsletter!' });
         }
 
-        const supabase = createClient();
+        const supabase = getSupabaseAdmin();
 
         // Insert email into newsletter_subscribers securely
         const { error: dbError } = await supabase.from('newsletter_subscribers').insert({
@@ -58,7 +66,7 @@ export async function POST(req: Request) {
         });
 
         if (dbError) {
-            if (dbError.code === '23505') { // Postgres distinctive code for UNIQUE constraint violation
+            if (dbError.code === '23505') {
                 return NextResponse.json({ error: 'You are already subscribed!' }, { status: 400 });
             }
             console.error('Newsletter Database Error:', dbError);

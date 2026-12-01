@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { createClient } from '@/utils/supabase/server';
 import { RAZORPAY_KEY_SECRET } from '@/lib/config/razorpay';
 
 export async function POST(req: Request) {
@@ -21,63 +20,69 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid Payment Signature' }, { status: 400 });
     }
 
-    // Fetch the order to get full details for notifications and avoid double sends
     const { getSupabaseAdmin } = await import('@/utils/supabase-admin');
     const supabase = getSupabaseAdmin();
-    
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from('orders')
-      .select('*')
-      .eq('razorpay_order_id', razorpay_order_id)
-      .maybeSingle();
 
-    if (fetchError) {
-      console.error('Error fetching order before verification update:', fetchError);
-    }
-
-    const wasAlreadyPaid = existingOrder?.status === 'Paid';
-
-    // Update the order in Supabase
-    const { error: updateError } = await supabase
+    // Atomic conditional update: only transition Pending -> Paid once to avoid webhook race conditions
+    const { data: transitionedOrders, error: updateError } = await supabase
       .from('orders')
       .update({
         razorpay_payment_id: razorpay_payment_id,
         status: 'Paid'
       })
-      .eq('razorpay_order_id', razorpay_order_id);
+      .eq('razorpay_order_id', razorpay_order_id)
+      .neq('status', 'Paid')
+      .select('*');
 
     if (updateError) {
       console.error('Failed to update order status:', updateError);
       return NextResponse.json({ error: 'Payment verified, but database update failed' }, { status: 500 });
     }
 
-    // Trigger emails only if this is the first time the order is marked Paid
-    if (!wasAlreadyPaid && existingOrder) {
+    const orderToNotify = transitionedOrders?.[0] || null;
+    const emailResults: { customer?: string; admin?: string } = {};
+
+    // Trigger emails if this call actually transitioned the order to Paid
+    if (orderToNotify) {
       try {
         const { sendOrderConfirmation, sendAdminOrderAlert } = await import('@/lib/email');
         const orderDetails = {
-          orderId: existingOrder.id,
+          orderId: orderToNotify.id,
           razorpayOrderId: razorpay_order_id,
           razorpayPaymentId: razorpay_payment_id,
-          customerEmail: existingOrder.user_email,
-          customerPhone: existingOrder.user_phone,
-          customerName: existingOrder.shipping_address?.name || '',
-          amount: existingOrder.amount,
-          shippingAddress: existingOrder.shipping_address,
-          items: existingOrder.items
+          customerEmail: orderToNotify.user_email,
+          customerPhone: orderToNotify.user_phone,
+          customerName: orderToNotify.shipping_address?.name || '',
+          amount: orderToNotify.amount,
+          shippingAddress: orderToNotify.shipping_address,
+          items: orderToNotify.items
         };
 
-        // Fire both emails asynchronously
-        await Promise.allSettled([
+        const [custRes, adminRes] = await Promise.allSettled([
           sendOrderConfirmation(orderDetails),
           sendAdminOrderAlert(orderDetails)
         ]);
-      } catch (emailErr) {
+
+        emailResults.customer = custRes.status === 'fulfilled' ? 'sent' : `failed: ${custRes.reason?.message || custRes.reason}`;
+        emailResults.admin = adminRes.status === 'fulfilled' ? 'sent' : `failed: ${adminRes.reason?.message || adminRes.reason}`;
+
+        if (custRes.status === 'rejected') {
+          console.error('Customer order confirmation failed:', custRes.reason);
+        }
+        if (adminRes.status === 'rejected') {
+          console.error('Admin order alert failed:', adminRes.reason);
+        }
+      } catch (emailErr: any) {
         console.error('Email dispatch error in verify-payment:', emailErr);
+        emailResults.customer = `error: ${emailErr?.message || emailErr}`;
       }
     }
 
-    return NextResponse.json({ success: true, message: 'Payment verified successfully' });
+    return NextResponse.json({
+      success: true,
+      message: 'Payment verified successfully',
+      emailResults
+    });
   } catch (error: any) {
     console.error('Verify payment error:', error);
     return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });

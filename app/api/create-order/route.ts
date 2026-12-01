@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getSupabaseAdmin } from '@/utils/supabase-admin';
 import { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } from '@/lib/config/razorpay';
 
 export async function POST(req: Request) {
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
       throw new Error(data.error?.description || 'Razorpay Order Creation Failed');
     }
 
-    const supabase = createClient();
+    const supabase = getSupabaseAdmin();
 
     // Insert pending order into Supabase
     const { error: dbError } = await supabase.from('orders').insert({
@@ -63,8 +63,10 @@ export async function POST(req: Request) {
       throw new Error('Failed to save order to database');
     }
 
-    // Flag any pending abandoned carts for this email as 'recovered' to halt automated emails
-    await supabase.from('abandoned_carts').update({ status: 'recovered', updated_at: new Date().toISOString() }).eq('email', guestEmail);
+    // Safely flag pending abandoned carts if table exists
+    try {
+      await supabase.from('abandoned_carts').update({ status: 'recovered', updated_at: new Date().toISOString() }).eq('email', guestEmail);
+    } catch (e) { }
 
     return NextResponse.json({ orderId: data.id, keyId: RAZORPAY_KEY_ID });
   } catch (error: any) {

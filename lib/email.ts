@@ -1,29 +1,15 @@
-import fs from 'fs';
-import path from 'path';
-
-function getEnvVar(key: string): string {
-    if (process.env[key]) return process.env[key]!;
-    try {
-        const envPath = path.join(process.cwd(), '.env.local');
-        if (fs.existsSync(envPath)) {
-            const content = fs.readFileSync(envPath, 'utf8');
-            const match = content.match(new RegExp(`^${key}=(.*)$`, 'm'));
-            if (match) return match[1].trim();
-        }
-    } catch (e) { }
-    return '';
-}
-
 const DEFAULT_TENANT_ID = 'f34be15a-388a-4c46-a924-75a4f52575fd';
 const DEFAULT_CLIENT_ID = '92d23dd8-0297-4164-a32a-b03a494e4976';
+const DEFAULT_EMAIL_USER = 'arundhati@arundhatidesheth.com';
 
-export async function getGraphAccessToken(): Promise<string> {
-    let tenant = getEnvVar('AZURE_TENANT_ID') || DEFAULT_TENANT_ID;
-    let clientId = getEnvVar('AZURE_CLIENT_ID') || DEFAULT_CLIENT_ID;
-    let clientSecret = getEnvVar('AZURE_CLIENT_SECRET');
+async function getGraphConfig() {
+    let tenant = process.env.AZURE_TENANT_ID || DEFAULT_TENANT_ID;
+    let clientId = process.env.AZURE_CLIENT_ID || DEFAULT_CLIENT_ID;
+    let clientSecret = process.env.AZURE_CLIENT_SECRET || '';
+    let emailUser = process.env.EMAIL_USER || '';
 
-    // If clientSecret is missing in edge/serverless runtime, load from secure Supabase config table
-    if (!clientSecret) {
+    // In edge/serverless runtimes (Cloudflare Workers), load secrets from Supabase config table
+    if (!clientSecret || !emailUser) {
         try {
             const { getSupabaseAdmin } = await import('@/utils/supabase-admin');
             const supabase = getSupabaseAdmin();
@@ -38,11 +24,23 @@ export async function getGraphAccessToken(): Promise<string> {
                 tenant = config.tenantId || tenant;
                 clientId = config.clientId || clientId;
                 clientSecret = config.clientSecret || clientSecret;
+                emailUser = config.emailUser || config.sender_email || emailUser;
             }
         } catch (e) {
             console.error('Failed to load azure config from DB:', e);
         }
     }
+
+    return {
+        tenant: tenant.trim(),
+        clientId: clientId.trim(),
+        clientSecret: clientSecret.trim(),
+        emailUser: (emailUser || DEFAULT_EMAIL_USER).trim(),
+    };
+}
+
+export async function getGraphAccessToken(): Promise<string> {
+    const { tenant, clientId, clientSecret } = await getGraphConfig();
 
     if (!tenant || !clientId || !clientSecret) {
         throw new Error('Azure Graph credentials incomplete (missing tenant, client ID, or secret)');
@@ -55,7 +53,7 @@ export async function getGraphAccessToken(): Promise<string> {
         scope: 'https://graph.microsoft.com/.default'
     });
 
-    const tokenUrl = `https://login.microsoftonline.com/${tenant.trim()}/oauth2/v2.0/token`;
+    const tokenUrl = `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
     const response = await fetch(tokenUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -78,28 +76,10 @@ export async function getGraphAccessToken(): Promise<string> {
 }
 
 export async function sendGraphEmail(toAddress: string, subject: string, htmlContent: string) {
+    const { emailUser } = await getGraphConfig();
     const accessToken = await getGraphAccessToken();
-    let fromAddress = getEnvVar('EMAIL_USER');
 
-    if (!fromAddress) {
-        try {
-            const { getSupabaseAdmin } = await import('@/utils/supabase-admin');
-            const supabase = getSupabaseAdmin();
-            const { data } = await supabase
-                .from('page_sections')
-                .select('*')
-                .eq('id', 'azure_graph_config')
-                .maybeSingle();
-
-            if (data?.description) {
-                const config = JSON.parse(data.description);
-                fromAddress = config.emailUser || config.sender_email;
-            }
-        } catch (e) { }
-    }
-    fromAddress = fromAddress || 'arundhati@arundhatidesheth.com';
-
-    const response = await fetch(`https://graph.microsoft.com/v1.0/users/${fromAddress}/sendMail`, {
+    const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(emailUser)}/sendMail`, {
         method: 'POST',
         headers: {
             'Authorization': `Bearer ${accessToken}`,
@@ -283,6 +263,8 @@ export async function sendOrderConfirmation(orderData: OrderEmailDetails | strin
             const image = (product.images && product.images[0]) || product.image || (item as any).image;
 
             const specs = [metal, size ? `Size: ${size}` : ''].filter(Boolean).join(' • ');
+            const isMadeToOrder = Boolean((product as any).isMadeToOrder && ((product as any).stock === 0 || typeof (product as any).stock !== 'number'));
+            const leadTime = (product as any).leadTime || '2–3 weeks';
 
             return `
             <tr>
@@ -292,6 +274,7 @@ export async function sendOrderConfirmation(orderData: OrderEmailDetails | strin
                         <span class="product-title" style="color: #111111; font-weight: bold; font-size: 15px; display: block; line-height: 1.4;">${title}</span>
                         ${specs ? `<span class="product-specs" style="color: #666666; font-size: 12px; display: block; margin-top: 3px;">${specs}</span>` : ''}
                         <span class="product-specs" style="color: #888888; font-size: 12px; display: block; margin-top: 3px;">Qty: ${qty}</span>
+                        ${isMadeToOrder ? `<span style="display: inline-block; margin-top: 4px; font-size: 11px; color: #854d0e; background-color: #fef9c3; padding: 2px 6px; border-radius: 3px;">Made to Order · Dispatches in ${leadTime}</span>` : ''}
                     </div>
                 </td>
                 <td class="product-price" style="text-align: right; padding: 16px 0; border-bottom: 1px solid #EAEAEA; vertical-align: top; font-size: 14px; font-weight: bold; color: #111111;">
@@ -357,6 +340,7 @@ export async function sendOrderConfirmation(orderData: OrderEmailDetails | strin
         </table>
         
         <div class="receipt-total" style="border-top: 1px solid #111; padding-top: 14px; margin-top: 16px; text-align: right;">
+            ${shippingAddress?.coupon_applied ? `<p style="margin: 0 0 4px 0; font-size: 13px; color: #166534;">Coupon (${shippingAddress.coupon_applied}): -Rs. ${Number(shippingAddress.discount_amount || 0).toLocaleString('en-IN')}</p>` : ''}
             <p style="margin: 0; font-size: 16px; color: #111;"><strong>Grand Total: Rs. ${amount.toLocaleString('en-IN')}</strong></p>
         </div>
 
@@ -440,18 +424,24 @@ export async function sendAdminOrderAlert(details: OrderEmailDetails) {
         </div>
 
         <p style="margin-top: 30px; text-align: center;">
-            <a href="https://www.arundhatidesheth.com/ad-admin/orders" style="display: inline-block; padding: 12px 24px; background-color: #111; color: #fff; text-decoration: none; text-transform: uppercase; font-size: 11px; letter-spacing: 1px;">View in Admin Panel</a>
+            <a href="https://www.arundhatidesheth.com/admin/orders" style="display: inline-block; padding: 12px 24px; background-color: #111; color: #fff; text-decoration: none; text-transform: uppercase; font-size: 11px; letter-spacing: 1px;">View in Admin Panel</a>
         </p>
     `);
 
     // Notify primary atelier email & secondary email
     const recipients = ['arundhati@arundhatidesheth.com', 'contactarundhatidesheth@gmail.com'];
-    for (const recipient of recipients) {
-        try {
-            await sendGraphEmail(recipient, `New Order Received: #${orderId.slice(0, 8)} (Rs. ${amount.toLocaleString('en-IN')})`, htmlContent);
-        } catch (e) {
-            console.error(`Failed to alert admin at ${recipient}:`, e);
-        }
+    const results = await Promise.allSettled(
+        recipients.map(recipient =>
+            sendGraphEmail(recipient, `New Order Received: #${orderId.slice(0, 8)} (Rs. ${amount.toLocaleString('en-IN')})`, htmlContent)
+        )
+    );
+    const errors = results
+        .map((r, i) => (r.status === 'rejected' ? `${recipients[i]}: ${r.reason?.message || r.reason}` : null))
+        .filter(Boolean);
+    if (errors.length === recipients.length) {
+        throw new Error(`All admin order alerts failed: ${errors.join('; ')}`);
+    } else if (errors.length > 0) {
+        console.error('Partial admin order alert failures:', errors);
     }
 }
 
@@ -542,12 +532,26 @@ export async function sendContactNotification(name: string, email: string, phone
         <p style="font-style: italic; border-left: 2px solid #111; padding-left: 15px;">${message}</p>
     `);
 
-    // Sends the notification to the admin dashboard (store owner) regarding a customer's inquiry
-    await sendGraphEmail('arundhati@arundhatidesheth.com', `New Client Inquiry: ${subject || 'General'}`, htmlContent);
+    // Notify both the primary atelier mailbox and the backup Gmail admin inbox
+    const adminRecipients = ['arundhati@arundhatidesheth.com', 'contactarundhatidesheth@gmail.com'];
+    const results = await Promise.allSettled(
+        adminRecipients.map(recipient =>
+            sendGraphEmail(recipient, `New Client Inquiry: ${subject || 'General'}`, htmlContent)
+        )
+    );
+    const errors = results
+        .map((r, i) => (r.status === 'rejected' ? `${adminRecipients[i]}: ${r.reason?.message || r.reason}` : null))
+        .filter(Boolean);
+    if (errors.length === adminRecipients.length) {
+        throw new Error(`Failed to send contact notifications: ${errors.join('; ')}`);
+    } else if (errors.length > 0) {
+        console.error('Partial contact notification failure:', errors);
+    }
 }
 
 export async function sendContactThankYou(email: string, name: string, subject: string) {
-    const fromAddress = getEnvVar('EMAIL_USER').toLowerCase().trim();
+    const { emailUser } = await getGraphConfig();
+    const fromAddress = emailUser.toLowerCase().trim();
     const normalizedEmail = (email || '').toLowerCase().trim();
 
     // Prevent duplicate emails to store owner / atelier inbox

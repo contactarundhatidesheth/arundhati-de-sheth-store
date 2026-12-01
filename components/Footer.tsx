@@ -6,6 +6,8 @@ import { Facebook, Instagram, Loader2 } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   const [email, setEmail] = useState('');
+  const [honeypot, setHoneypot] = useState('');
+  const [formLoadedAt] = useState<number>(() => Date.now());
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
 
@@ -20,7 +22,7 @@ export const Footer: React.FC = () => {
       const response = await fetch('/api/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ email, honeypot, formLoadedAt })
       });
 
       const data = await response.json();
@@ -102,7 +104,17 @@ export const Footer: React.FC = () => {
             <p style={{ fontSize: '0.95rem', lineHeight: '1.6', marginBottom: '24px' }}>
               Subscribe to receive updates, access to exclusive deals, and more.
             </p>
-            <form onSubmit={handleSubscribe} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <form onSubmit={handleSubscribe} style={{ display: 'flex', flexDirection: 'column', gap: '20px', position: 'relative' }}>
+              <input
+                type="text"
+                name="website"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+                style={{ position: 'absolute', left: '-9999px', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }}
+              />
               <input
                 type="email"
                 placeholder="Enter your email address"

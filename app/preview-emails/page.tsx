@@ -127,7 +127,7 @@ export default function PreviewEmails() {
         </div>
 
         <p style="margin-top: 30px; text-align: center;">
-            <a href="https://www.arundhatidesheth.com/ad-admin/orders" style="display: inline-block; padding: 12px 24px; background-color: #111; color: #fff; text-decoration: none; text-transform: uppercase; font-size: 11px; letter-spacing: 1px;">View in Admin Panel</a>
+            <a href="https://www.arundhatidesheth.com/admin/orders" style="display: inline-block; padding: 12px 24px; background-color: #111; color: #fff; text-decoration: none; text-transform: uppercase; font-size: 11px; letter-spacing: 1px;">View in Admin Panel</a>
         </p>
     `);
 
