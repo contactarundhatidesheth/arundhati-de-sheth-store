@@ -4,6 +4,14 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2024-09-23",
   "compatibility_flags": ["nodejs_compat"],
+  "keep_vars": true,
+  "vars": {
+    "AZURE_TENANT_ID": "f34be15a-388a-4c46-a924-75a4f52575fd",
+    "AZURE_CLIENT_ID": "92d23dd8-0297-4164-a32a-b03a494e4976",
+    "EMAIL_USER": "arundhati@arundhatidesheth.com",
+    "NEXT_PUBLIC_SITE_URL": "https://www.arundhatidesheth.com",
+    "RAZORPAY_KEY_ID": "rzp_live_TZsLPEwTIDr63P"
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

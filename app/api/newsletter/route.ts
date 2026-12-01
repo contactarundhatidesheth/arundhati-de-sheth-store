@@ -59,7 +59,7 @@ export async function POST(req: Request) {
 
         const supabase = getSupabaseAdmin();
 
-        // Insert email into newsletter_subscribers securely
+        // Insert email into newsletter_subscribers securely (best-effort if DB is paused/402)
         const { error: dbError } = await supabase.from('newsletter_subscribers').insert({
             email: trimmedEmail,
             created_at: new Date().toISOString()
@@ -69,8 +69,7 @@ export async function POST(req: Request) {
             if (dbError.code === '23505') {
                 return NextResponse.json({ error: 'You are already subscribed!' }, { status: 400 });
             }
-            console.error('Newsletter Database Error:', dbError);
-            return NextResponse.json({ error: 'Failed to subscribe to newsletter. Please try again.' }, { status: 500 });
+            console.error('Newsletter Database Error (continuing with welcome email):', dbError);
         }
 
         try {

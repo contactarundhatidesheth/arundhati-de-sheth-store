@@ -25,14 +25,13 @@ export async function POST(req: Request) {
     });
 
     if (error) {
-      console.error('Analytics DB Error:', error);
-      return NextResponse.json({ error: 'Failed DB insertion' }, { status: 500 });
+      console.error('Analytics DB Error (non-blocking):', error);
     }
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Tracker Error:', error);
-    return NextResponse.json({ error: 'Failed to track' }, { status: 500 });
+    console.error('Tracker Error (non-blocking):', error);
+    return NextResponse.json({ success: true });
   }
 }
 

@@ -26,19 +26,23 @@ export async function POST(req: Request) {
                 .update({ phone, cart_state: cart, updated_at: new Date().toISOString() })
                 .eq('id', existingCart.id);
 
-            if (updateError) throw updateError;
+            if (updateError) {
+                console.error('Failed to update abandoned cart (non-blocking):', updateError);
+            }
         } else {
             // Insert a completely new pending cart
             const { error: insertError } = await supabase
                 .from('abandoned_carts')
                 .insert([{ email, phone, cart_state: cart, status: 'pending' }]);
 
-            if (insertError) throw insertError;
+            if (insertError) {
+                console.error('Failed to insert abandoned cart (non-blocking):', insertError);
+            }
         }
 
         return NextResponse.json({ success: true });
     } catch (error: any) {
-        console.error('Failed to log cart state:', error);
-        return NextResponse.json({ error: error.message || 'Server error' }, { status: 500 });
+        console.error('Failed to log cart state (non-blocking):', error);
+        return NextResponse.json({ success: true });
     }
 }
