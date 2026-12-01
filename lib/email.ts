@@ -254,12 +254,12 @@ export async function sendOrderConfirmation(orderData: OrderEmailDetails | strin
     let itemsHtml = '';
     if (items && Array.isArray(items) && items.length > 0) {
         itemsHtml = items.map(item => {
-            const product = item.product || item;
+            const product: any = item.product || item;
             const title = product.title || (item as any).title || 'Bespoke Jewellery';
             const price = Number(product.price || (item as any).price || 0);
             const qty = Number(item.quantity || 1);
-            const metal = product.selectedMetal || (product as any).metal || '';
-            const size = product.selectedSize || (product as any).size || '';
+            const metal = product.selectedMetal || product.metal || '';
+            const size = product.selectedSize || product.size || '';
             const image = (product.images && product.images[0]) || product.image || (item as any).image;
 
             const specs = [metal, size ? `Size: ${size}` : ''].filter(Boolean).join(' • ');
@@ -362,12 +362,12 @@ export async function sendAdminOrderAlert(details: OrderEmailDetails) {
     let itemsSummary = '';
     if (items && Array.isArray(items)) {
         itemsSummary = items.map(item => {
-            const product = item.product || item;
+            const product: any = item.product || item;
             const title = product.title || (item as any).title || 'Bespoke Item';
             const price = Number(product.price || (item as any).price || 0);
             const qty = Number(item.quantity || 1);
-            const metal = product.selectedMetal || (product as any).metal || '';
-            const size = product.selectedSize || (product as any).size || '';
+            const metal = product.selectedMetal || product.metal || '';
+            const size = product.selectedSize || product.size || '';
             const specs = [metal, size ? `Size: ${size}` : ''].filter(Boolean).join(' | ');
 
             return `<tr>
