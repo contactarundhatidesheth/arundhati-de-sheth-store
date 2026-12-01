@@ -3,7 +3,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Play, Pause, Volume2, VolumeX } from 'lucide-react';
 import { useCMSData } from '@/hooks/useCMSData';
-import { getOptimizedImageUrl } from '@/lib/images';
+import { getOptimizedImageUrl, getCachedMediaUrl } from '@/lib/images';
 
 /* ─────────────────────────────────────────────────────────
    How We Help Section
@@ -106,17 +106,17 @@ export default function AboutPage() {
 
   const aboutBanner = (data?.pageSections || []).find(s => s.id === 'banner_about');
   const rawAboutVideoUrl = aboutBanner?.link || '/videos/about-video.mp4';
-  const aboutVideoUrl = formatVideoUrl(rawAboutVideoUrl);
+  const aboutVideoUrl = getCachedMediaUrl(formatVideoUrl(rawAboutVideoUrl));
   const aboutImageUrl = aboutBanner?.image;
 
   // Her Story Portrait section media
   const portraitBanner = (data?.pageSections || []).find(s => s.id === 'banner_about_portrait');
-  const portraitVideoUrl = formatVideoUrl(portraitBanner?.link || '');
+  const portraitVideoUrl = getCachedMediaUrl(formatVideoUrl(portraitBanner?.link || ''));
   const portraitImageUrl = portraitBanner?.image || '/images/arundhati-portrait.webp';
 
   // Jewellery Confluence section media
   const confluenceBanner = (data?.pageSections || []).find(s => s.id === 'banner_about_confluence');
-  const confluenceVideoUrl = formatVideoUrl(confluenceBanner?.link || '');
+  const confluenceVideoUrl = getCachedMediaUrl(formatVideoUrl(confluenceBanner?.link || ''));
   const confluenceImageUrl = confluenceBanner?.image || '/images/WhatsApp%20Image%202026-08-31%20at%203.11.01%20PM.jpeg';
 
   useEffect(() => {

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowLeft } from 'lucide-react';
 import { useCMSData } from '@/hooks/useCMSData';
-import { getOptimizedImageUrl } from '@/lib/images';
+import { getOptimizedImageUrl, getCachedMediaUrl } from '@/lib/images';
 
 /* ─── Data ─── */
 const COLLECTIONS = [
@@ -264,7 +264,7 @@ export default function CategoryAllProductsPage() {
             preload="metadata"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', zIndex: 0 }}
           >
-            <source src={activeHeroVideo} type="video/mp4" />
+            <source src={getCachedMediaUrl(activeHeroVideo)} type="video/mp4" />
           </video>
         ) : (
           <Image
@@ -354,7 +354,7 @@ export default function CategoryAllProductsPage() {
                         preload="metadata"
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       >
-                        <source src={cardVideo} type="video/mp4" />
+                        <source src={getCachedMediaUrl(cardVideo)} type="video/mp4" />
                       </video>
                     ) : (
                       <Image

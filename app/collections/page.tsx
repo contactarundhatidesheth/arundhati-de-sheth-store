@@ -12,7 +12,7 @@ import { FadeInSection } from '@/components/ui/FadeInSection';
 import { DiamondLoader } from '@/components/ui/DiamondLoader';
 
 import { useCMSData } from '@/hooks/useCMSData';
-import { getOptimizedImageUrl } from '@/lib/images';
+import { getOptimizedImageUrl, getCachedMediaUrl } from '@/lib/images';
 
 export default function CollectionsPage() {
   const { data, loading } = useCMSData();
@@ -80,7 +80,7 @@ export default function CollectionsPage() {
 
   const highJewelleryBanner = (data?.pageSections || []).find((s: any) => s.id === 'banner_high_jewellery');
   const heroImage = highJewelleryBanner?.image || '/images/High%20Jewellery%20.jpg';
-  const heroVideo = highJewelleryBanner?.link;
+  const heroVideo = getCachedMediaUrl(highJewelleryBanner?.link);
 
   return (
     <div className="collections-wrapper" style={{ minHeight: '100vh', background: 'var(--bg-primary)' }}>
