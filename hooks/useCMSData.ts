@@ -55,7 +55,7 @@ export function useCMSData() {
     }
 
     inFlightRequest
-      .then(json => {
+      .then((json: any) => {
         if (active && json && !json.error) {
           setData(json);
           setLoading(false);
