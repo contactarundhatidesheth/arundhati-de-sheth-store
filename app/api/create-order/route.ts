@@ -10,7 +10,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Name, Email and Phone are required for checkout' }, { status: 400 });
     }
 
-    // Check if keys exist
     if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
       return NextResponse.json(
         { error: 'Razorpay keys not configured' },
@@ -18,7 +17,19 @@ export async function POST(req: Request) {
       );
     }
 
-    // Create an order via Razorpay API
+    const compactItems = Array.isArray(cartItems)
+      ? cartItems.map((i: any) => `${i?.quantity || 1}x ${i?.product?.title || 'Item'} (Rs.${i?.product?.price || 0})`).join(', ').slice(0, 240)
+      : '';
+
+    const addrLine = [
+      shippingAddress?.line1 || shippingAddress?.address || '',
+      shippingAddress?.line2 || '',
+      shippingAddress?.city || '',
+      shippingAddress?.state || '',
+      shippingAddress?.zip || shippingAddress?.postal_code || ''
+    ].filter(Boolean).join(', ').slice(0, 240);
+
+    // Create an order via Razorpay API with full fallback notes so checkout succeeds even if Supabase pauses
     const response = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
       headers: {
@@ -26,9 +37,18 @@ export async function POST(req: Request) {
         Authorization: 'Basic ' + Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64'),
       },
       body: JSON.stringify({
-        amount: Math.round(amount * 100), // Amount in paise (multiply by 100)
+        amount: Math.round(amount * 100),
         currency: 'INR',
-        receipt: `receipt_${Date.now()}`
+        receipt: `receipt_${Date.now()}`,
+        notes: {
+          customer_name: String(guestName).slice(0, 200),
+          customer_email: String(guestEmail).slice(0, 200),
+          customer_phone: String(guestPhone).slice(0, 40),
+          address: addrLine,
+          items: compactItems,
+          coupon: couponCode ? String(couponCode).slice(0, 60) : '',
+          discount: String(discountAmount || 0)
+        }
       }),
     });
 
@@ -38,35 +58,34 @@ export async function POST(req: Request) {
       throw new Error(data.error?.description || 'Razorpay Order Creation Failed');
     }
 
-    const supabase = getSupabaseAdmin();
-
-    // Insert pending order into Supabase
-    const { error: dbError } = await supabase.from('orders').insert({
-      user_id: null,
-      user_email: guestEmail,
-      user_phone: guestPhone,
-      razorpay_order_id: data.id,
-      amount: amount,
-      status: 'Pending',
-      shipping_address: {
-        ...shippingAddress,
-        name: guestName,
-        tracking_number: null,
-        coupon_applied: couponCode || null,
-        discount_amount: discountAmount || 0
-      },
-      items: cartItems
-    });
-
-    if (dbError) {
-      console.error('Database Error:', dbError);
-      throw new Error('Failed to save order to database');
-    }
-
-    // Safely flag pending abandoned carts if table exists
+    // Attempt to log pending order in Supabase; do not block Razorpay checkout if DB is temporarily unavailable
     try {
-      await supabase.from('abandoned_carts').update({ status: 'recovered', updated_at: new Date().toISOString() }).eq('email', guestEmail);
-    } catch (e) { }
+      const supabase = getSupabaseAdmin();
+      const { error: dbError } = await supabase.from('orders').insert({
+        user_id: null,
+        user_email: guestEmail,
+        user_phone: guestPhone,
+        razorpay_order_id: data.id,
+        amount: amount,
+        status: 'Pending',
+        shipping_address: {
+          ...shippingAddress,
+          name: guestName,
+          tracking_number: null,
+          coupon_applied: couponCode || null,
+          discount_amount: discountAmount || 0
+        },
+        items: cartItems
+      });
+
+      if (dbError) {
+        console.warn('Supabase order insert warning (Razorpay notes hold full fallback):', dbError.message);
+      } else {
+        await supabase.from('abandoned_carts').update({ status: 'recovered', updated_at: new Date().toISOString() }).eq('email', guestEmail).then(() => {}, () => {});
+      }
+    } catch (e) {
+      console.warn('Supabase checkout logging fallback triggered:', e);
+    }
 
     return NextResponse.json({ orderId: data.id, keyId: RAZORPAY_KEY_ID });
   } catch (error: any) {

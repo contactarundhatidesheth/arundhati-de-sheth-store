@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import cmsSnapshot from '@/lib/data/cms-snapshot.json';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,14 +14,25 @@ export async function POST(req: Request) {
     const cleanCode = code.trim().toUpperCase();
     const couponId = `coupon_${cleanCode}`;
 
-    const supabase = getSupabaseAdmin();
-    const { data: section, error } = await supabase
-      .from('page_sections')
-      .select('*')
-      .eq('id', couponId)
-      .maybeSingle();
+    let section: any = null;
+    try {
+      const supabase = getSupabaseAdmin();
+      const { data, error } = await supabase
+        .from('page_sections')
+        .select('*')
+        .eq('id', couponId)
+        .maybeSingle();
 
-    if (error || !section) {
+      if (!error && data) {
+        section = data;
+      } else if (error) {
+        section = ((cmsSnapshot as any).page_sections || []).find((s: any) => s.id === couponId) || null;
+      }
+    } catch {
+      section = ((cmsSnapshot as any).page_sections || []).find((s: any) => s.id === couponId) || null;
+    }
+
+    if (!section) {
       return NextResponse.json({ error: 'Invalid coupon code' }, { status: 404 });
     }
 

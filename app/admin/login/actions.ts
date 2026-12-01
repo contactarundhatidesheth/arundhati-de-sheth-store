@@ -111,7 +111,7 @@ export async function sendAdminResetEmail() {
                         <table cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto; background-color: #FFFFFF;">
                             <tr>
                                 <td align="center" style="background-color: #FFFFFF; padding: 8px 16px; border: 1px solid #E5E5E5; border-radius: 4px;">
-                                    <img src="https://radmagmbzuubeqjrncot.supabase.co/storage/v1/object/public/media/brand/logo-white-box.png" 
+                                    <img src="https://www.arundhatidesheth.com/media/brand/logo-white-box.png" 
                                          alt="Arundhati De-Sheth" 
                                          width="210" 
                                          style="display: block; width: 210px; max-width: 100%; height: auto; margin: 0 auto; border: 0;" />

@@ -1,5 +1,8 @@
+import mediaManifest from '@/lib/data/media-manifest.json';
+
 /**
- * Utilities for optimizing and edge-caching media from Supabase Storage, Shopify CDN, and local assets.
+ * Utilities for optimizing and edge-caching media from Cloudflare static assets,
+ * Supabase Storage fallback proxy, Shopify CDN, and local assets.
  */
 
 interface OptimizeOptions {
@@ -10,26 +13,37 @@ interface OptimizeOptions {
   resize?: 'contain' | 'cover' | 'fill';
 }
 
+const BUNDLED_MEDIA = new Set<string>(Array.isArray(mediaManifest) ? mediaManifest : []);
 const SUPABASE_MEDIA_OBJECT_PREFIX = '.supabase.co/storage/v1/object/public/media/';
 const SUPABASE_MEDIA_RENDER_PREFIX = '.supabase.co/storage/v1/render/image/public/media/';
 
 /**
- * Rewrites Supabase Storage media URLs to the same-origin Cloudflare-cached proxy (/api/media/...)
- * so repeat visitor traffic is served from Cloudflare CDN instead of Supabase Cached Egress.
+ * Resolves a Supabase Storage media URL:
+ * 1. If bundled in public/media/ (synced in media-manifest.json), returns `/media/<path>` served directly
+ *    from Cloudflare's free Static Assets CDN (zero Supabase egress, immune to Supabase 402).
+ * 2. Otherwise (newly uploaded assets), routes via `/api/media/<path>` Cloudflare edge-cached proxy.
  */
 export function getCachedMediaUrl(url: string | null | undefined): string {
   if (!url || typeof url !== 'string') return '';
 
+  let objectPath = '';
   if (url.includes(SUPABASE_MEDIA_OBJECT_PREFIX)) {
-    const cleanUrl = url.split('?')[0];
-    const objectPath = cleanUrl.split(SUPABASE_MEDIA_OBJECT_PREFIX)[1];
-    if (objectPath) return `/api/media/${objectPath}`;
+    objectPath = url.split('?')[0].split(SUPABASE_MEDIA_OBJECT_PREFIX)[1] || '';
+  } else if (url.includes(SUPABASE_MEDIA_RENDER_PREFIX)) {
+    objectPath = url.split('?')[0].split(SUPABASE_MEDIA_RENDER_PREFIX)[1] || '';
   }
 
-  if (url.includes(SUPABASE_MEDIA_RENDER_PREFIX)) {
-    const cleanUrl = url.split('?')[0];
-    const objectPath = cleanUrl.split(SUPABASE_MEDIA_RENDER_PREFIX)[1];
-    if (objectPath) return `/api/media/${objectPath}`;
+  if (objectPath) {
+    const cleanPath = objectPath.replace(/^\/+/, '');
+    let decodedPath = cleanPath;
+    try {
+      decodedPath = decodeURIComponent(cleanPath);
+    } catch { }
+
+    if (BUNDLED_MEDIA.has(decodedPath) || BUNDLED_MEDIA.has(cleanPath)) {
+      return `/media/${cleanPath}`;
+    }
+    return `/api/media/${cleanPath}`;
   }
 
   return url;
@@ -37,9 +51,6 @@ export function getCachedMediaUrl(url: string | null | undefined): string {
 
 /**
  * Returns an optimized, edge-cached image URL.
- * - Routes Supabase storage images through /api/media/ for Cloudflare edge caching (avoids Free Tier image transformation & egress limits).
- * - Adds width and WebP format query parameters to Shopify CDN images.
- * - Returns original URL for other sources or local paths.
  */
 export function getOptimizedImageUrl(
   url: string | null | undefined,
@@ -53,12 +64,10 @@ export function getOptimizedImageUrl(
 
   const { width = 800, format = 'webp' } = opts;
 
-  // 1. Supabase Storage: Route through Cloudflare edge-cached /api/media proxy
   if (url.includes(SUPABASE_MEDIA_OBJECT_PREFIX) || url.includes(SUPABASE_MEDIA_RENDER_PREFIX)) {
     return getCachedMediaUrl(url);
   }
 
-  // 2. Shopify CDN
   if (url.includes('cdn.shopify.com')) {
     const cleanUrl = url.replace(/([?&])(width|format)=[^&]*/g, '').replace(/&&+/g, '&').replace(/\?&/, '?').replace(/[?&]$/, '');
     const separator = cleanUrl.includes('?') ? '&' : '?';

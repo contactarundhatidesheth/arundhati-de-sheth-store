@@ -1,4 +1,5 @@
 import { createClient } from '@/utils/supabase/server';
+import cmsSnapshot from '@/lib/data/cms-snapshot.json';
 
 // Types
 export interface Product {
@@ -126,27 +127,51 @@ export interface Database {
 }
 
 export async function readDB(): Promise<Database> {
-  const supabase = createClient();
+  const snap = cmsSnapshot as any;
 
-  const [
-    { data: products },
-    { data: catalogues },
-    { data: blogs },
-    { data: testimonials },
-    { data: timelineEvents },
-    { data: pageSections },
-    { data: youtubeVideos },
-    { data: seenOnFeatures }
-  ] = await Promise.all([
-    supabase.from('products').select('*').order('sequence', { ascending: false }),
-    supabase.from('catalogues').select('*').order('sequence', { ascending: false }),
-    supabase.from('blogs').select('*').order('sequence', { ascending: false }),
-    supabase.from('testimonials').select('*').order('sequence', { ascending: false }),
-    supabase.from('timeline_events').select('*').order('sequence', { ascending: false }),
-    supabase.from('page_sections').select('*'),
-    supabase.from('youtube_videos').select('*').order('sequence', { ascending: false }),
-    supabase.from('seen_on_features').select('*').order('sequence', { ascending: false })
-  ]);
+  let products: any[] = snap.products || [];
+  let catalogues: any[] = snap.catalogues || [];
+  let blogs: any[] = snap.blogs || [];
+  let testimonials: any[] = snap.testimonials || [];
+  let timelineEvents: any[] = snap.timeline_events || [];
+  let pageSections: any[] = snap.page_sections || [];
+  let youtubeVideos: any[] = snap.youtube_videos || [];
+  let seenOnFeatures: any[] = snap.seen_on_features || [];
+
+  try {
+    const supabase = createClient();
+
+    const [
+      resProducts,
+      resCatalogues,
+      resBlogs,
+      resTestimonials,
+      resTimeline,
+      resSections,
+      resYoutube,
+      resSeenOn
+    ] = await Promise.all([
+      supabase.from('products').select('*').order('sequence', { ascending: false }),
+      supabase.from('catalogues').select('*').order('sequence', { ascending: false }),
+      supabase.from('blogs').select('*').order('sequence', { ascending: false }),
+      supabase.from('testimonials').select('*').order('sequence', { ascending: false }),
+      supabase.from('timeline_events').select('*').order('sequence', { ascending: false }),
+      supabase.from('page_sections').select('*'),
+      supabase.from('youtube_videos').select('*').order('sequence', { ascending: false }),
+      supabase.from('seen_on_features').select('*').order('sequence', { ascending: false })
+    ]);
+
+    if (!resProducts.error && Array.isArray(resProducts.data) && resProducts.data.length > 0) products = resProducts.data;
+    if (!resCatalogues.error && Array.isArray(resCatalogues.data)) catalogues = resCatalogues.data;
+    if (!resBlogs.error && Array.isArray(resBlogs.data)) blogs = resBlogs.data;
+    if (!resTestimonials.error && Array.isArray(resTestimonials.data)) testimonials = resTestimonials.data;
+    if (!resTimeline.error && Array.isArray(resTimeline.data)) timelineEvents = resTimeline.data;
+    if (!resSections.error && Array.isArray(resSections.data) && resSections.data.length > 0) pageSections = resSections.data;
+    if (!resYoutube.error && Array.isArray(resYoutube.data)) youtubeVideos = resYoutube.data;
+    if (!resSeenOn.error && Array.isArray(resSeenOn.data)) seenOnFeatures = resSeenOn.data;
+  } catch (err) {
+    console.warn('Supabase readDB failed, serving bundled CMS snapshot fallback:', err);
+  }
 
   return {
     products: (products || []).map(p => {

@@ -1,3 +1,5 @@
+import { getCachedMediaUrl } from '@/lib/images';
+
 const DEFAULT_TENANT_ID = 'f34be15a-388a-4c46-a924-75a4f52575fd';
 const DEFAULT_CLIENT_ID = '92d23dd8-0297-4164-a32a-b03a494e4976';
 const DEFAULT_EMAIL_USER = 'arundhati@arundhatidesheth.com';
@@ -109,7 +111,7 @@ export async function sendGraphEmail(toAddress: string, subject: string, htmlCon
 }
 
 export function getPremiumEmailTemplate(content: string): string {
-    const logoUrl = 'https://radmagmbzuubeqjrncot.supabase.co/storage/v1/object/public/media/brand/logo-white-box.png';
+    const logoUrl = 'https://www.arundhatidesheth.com/media/brand/logo-white-box.png';
     return `
     <!DOCTYPE html>
     <html lang="en">
@@ -260,7 +262,9 @@ export async function sendOrderConfirmation(orderData: OrderEmailDetails | strin
             const qty = Number(item.quantity || 1);
             const metal = product.selectedMetal || product.metal || '';
             const size = product.selectedSize || product.size || '';
-            const image = (product.images && product.images[0]) || product.image || (item as any).image;
+            const rawImage = (product.images && product.images[0]) || product.image || (item as any).image;
+            const cachedPath = rawImage ? getCachedMediaUrl(rawImage) : '';
+            const image = cachedPath.startsWith('/') ? `https://www.arundhatidesheth.com${cachedPath}` : cachedPath;
 
             const specs = [metal, size ? `Size: ${size}` : ''].filter(Boolean).join(' • ');
             const isMadeToOrder = Boolean((product as any).isMadeToOrder && ((product as any).stock === 0 || typeof (product as any).stock !== 'number'));
