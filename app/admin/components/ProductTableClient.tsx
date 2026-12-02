@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { deleteProduct } from '@/app/admin/actions';
 import SequenceEditor from '../(dashboard)/SequenceEditor';
 import InventoryEditor from './InventoryEditor';
+import { getCachedMediaUrl } from '@/lib/images';
 
 export default function ProductTableClient({ products }: { products: any[] }) {
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -126,7 +127,7 @@ export default function ProductTableClient({ products }: { products: any[] }) {
                                         <SequenceEditor collection="products" id={p.id} initialSequence={p.sequence ?? ''} />
                                     </td>
                                     <td style={{ padding: '16px 24px' }}>
-                                        <img src={p.images[0]} alt={p.title} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' }} />
+                                        <img src={getCachedMediaUrl(p.images?.[0]) || '/placeholder.png'} alt={p.title} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' }} />
                                     </td>
                                     <td style={{ padding: '16px 24px', fontWeight: '500' }}>{p.title}</td>
                                     <td style={{ padding: '16px 24px', color: '#666' }}>{p.metal}</td>

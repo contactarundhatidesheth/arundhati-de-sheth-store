@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { readDB } from '@/lib/db';
 import { deleteBlog, deleteYoutubeVideo, deleteSeenOnFeature } from '@/app/admin/actions';
+import { getCachedMediaUrl } from '@/lib/images';
 import SequenceEditor from '../SequenceEditor';
 
 export default async function AdminBlogs() {
@@ -79,7 +80,7 @@ export default async function AdminBlogs() {
                 actualArticles.map(b => (
                   <tr key={b.id} style={{ borderBottom: '1px solid #eaeaea' }}>
                     <td style={{ padding: '16px 24px' }}><SequenceEditor collection="blogs" id={b.id} initialSequence={b.sequence ?? ''} /></td>
-                    <td style={{ padding: '16px 24px' }}><img src={b.image || '/pressimages/press-hero.png'} alt={b.title} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' }} /></td>
+                    <td style={{ padding: '16px 24px' }}><img src={getCachedMediaUrl(b.image) || '/pressimages/press-hero.png'} alt={b.title} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' }} /></td>
                     <td style={{ padding: '16px 24px', fontWeight: '500' }}>{b.publication}</td>
                     <td style={{ padding: '16px 24px', color: '#666' }}>{b.title}</td>
                     <td style={{ padding: '16px 24px', display: 'flex', gap: '16px' }}>
@@ -193,7 +194,7 @@ export default async function AdminBlogs() {
                           const imgs = f.image1 ? f.image1.split(',').filter(Boolean) : [];
                           if (f.image2) imgs.push(f.image2);
                           return imgs.slice(0, 2).map((img, idx) => (
-                            <img key={idx} src={img} alt={`Col ${idx}`} style={{ width: '30px', height: '30px', objectFit: 'cover', borderRadius: '4px', border: f.isLegacy ? '2px dashed #ccc' : 'none' }} />
+                            <img key={idx} src={getCachedMediaUrl(img)} alt={`Col ${idx}`} style={{ width: '30px', height: '30px', objectFit: 'cover', borderRadius: '4px', border: f.isLegacy ? '2px dashed #ccc' : 'none' }} />
                           ));
                         })()}
                       </div>

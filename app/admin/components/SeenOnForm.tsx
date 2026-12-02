@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { saveSeenOnFeature } from '@/app/admin/actions';
 import { SeenOnFeature } from '@/lib/db';
+import { getCachedMediaUrl } from '@/lib/images';
 
 export default function SeenOnForm({ initialData }: { initialData?: SeenOnFeature }) {
     const [loading, setLoading] = useState(false);
@@ -57,7 +58,7 @@ export default function SeenOnForm({ initialData }: { initialData?: SeenOnFeatur
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
                         {images.map((img, i) => (
                             <div key={i} style={{ position: 'relative' }}>
-                                <img src={img} alt={`Feature ${i}`} style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '4px', border: '1px solid #ddd' }} />
+                                <img src={getCachedMediaUrl(img)} alt={`Feature ${i}`} style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '4px', border: '1px solid #ddd' }} />
                                 <button type="button" onClick={() => handleRemoveImage(i)} style={{ position: 'absolute', top: -5, right: -5, background: 'red', color: 'white', borderRadius: '50%', border: 'none', width: '20px', height: '20px', cursor: 'pointer', fontSize: '12px' }}>×</button>
                             </div>
                         ))}

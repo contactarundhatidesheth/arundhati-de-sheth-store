@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { readDB } from '@/lib/db';
 import { deleteTestimonial } from '@/app/admin/actions';
+import { getCachedMediaUrl } from '@/lib/images';
 import SequenceEditor from '../SequenceEditor';
 
 export default async function AdminTestimonials() {
@@ -42,7 +43,7 @@ export default async function AdminTestimonials() {
                     <SequenceEditor collection="testimonials" id={t.id} initialSequence={t.sequence ?? ''} />
                   </td>
                   <td style={{ padding: '16px 24px' }}>
-                    <img src={t.image} alt={t.author} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '50%' }} />
+                    <img src={getCachedMediaUrl(t.image)} alt={t.author} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '50%' }} />
                   </td>
                   <td style={{ padding: '16px 24px', fontWeight: '500' }}>{t.author}</td>
                   <td style={{ padding: '16px 24px', color: '#666' }}>{t.location}</td>

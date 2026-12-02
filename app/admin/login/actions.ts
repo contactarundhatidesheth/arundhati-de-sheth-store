@@ -81,13 +81,17 @@ export async function sendAdminResetEmail() {
         const tokenPayload = `${token}:${expiresAt}`;
 
         // Save token in link field
-        await supabase.from('page_sections').upsert({
+        const { error: tokenSaveError } = await supabase.from('page_sections').upsert({
             id: 'admin_security_config',
             title: 'Admin Master Security Config',
             subtitle: adminEmail,
             description: data?.description || FALLBACK_DEFAULT_HASH,
             link: tokenPayload
         });
+
+        if (tokenSaveError) {
+            return { success: false, error: `Could not initiate password reset: ${tokenSaveError.message}` };
+        }
 
         const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.arundhatidesheth.com';
         const resetUrl = `${baseUrl}/admin/reset-password?token=${token}`;
@@ -255,13 +259,17 @@ export async function changeAdminPassword(currentPassword: string, newPassword: 
 
         const newHash = hashPassword(newPassword);
 
-        await supabase.from('page_sections').upsert({
+        const { error: upsertError } = await supabase.from('page_sections').upsert({
             id: 'admin_security_config',
             title: 'Admin Master Security Config',
             subtitle: data?.subtitle || DEFAULT_ADMIN_EMAIL,
             description: newHash,
             link: ''
         });
+
+        if (upsertError) {
+            return { success: false, error: upsertError.message || 'Database write restricted — cannot update password right now.' };
+        }
 
         return { success: true };
     } catch (err: any) {

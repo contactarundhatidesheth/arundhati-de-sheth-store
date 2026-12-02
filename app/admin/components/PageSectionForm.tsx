@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { savePageSection } from '@/app/admin/actions';
+import { getCachedMediaUrl } from '@/lib/images';
 
 export default function PageSectionForm({
     sectionId,
@@ -29,9 +30,8 @@ export default function PageSectionForm({
             </div>
 
             <form
-                action="/api/actions/savePageSection" // This will be handled by server action via action prop
+                action={savePageSection}
                 onSubmit={() => setLoading(true)}
-                method="POST"
                 style={{ display: 'flex', flexDirection: 'column', gap: '24px', background: '#fff', padding: '32px', borderRadius: '8px', border: '1px solid #eaeaea' }}
             >
                 <input type="hidden" name="id" value={sectionId} />
@@ -41,7 +41,7 @@ export default function PageSectionForm({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <label style={{ fontWeight: '500', fontSize: '0.9rem' }}>Image {initialData?.image && "(Upload new to replace)"}</label>
                         {initialData?.image && (
-                            <img src={initialData.image} alt="Current" style={{ width: '100px', height: '100px', objectFit: 'cover', borderRadius: '4px' }} />
+                            <img src={getCachedMediaUrl(initialData.image)} alt="Current" style={{ width: '100px', height: '100px', objectFit: 'cover', borderRadius: '4px' }} />
                         )}
                         <input type="file" name="imageFile" accept="image/*" style={{ padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }} />
                     </div>

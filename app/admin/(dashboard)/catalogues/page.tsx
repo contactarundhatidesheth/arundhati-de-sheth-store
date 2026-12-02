@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { readDB } from '@/lib/db';
 import { deleteCatalogue } from '@/app/admin/actions';
+import { getCachedMediaUrl } from '@/lib/images';
 import SequenceEditor from '../SequenceEditor';
 
 export default async function AdminCatalogues() {
@@ -42,7 +43,7 @@ export default async function AdminCatalogues() {
                     <SequenceEditor collection="catalogues" id={c.id} initialSequence={c.sequence ?? ''} />
                   </td>
                   <td style={{ padding: '16px 24px' }}>
-                    <img src={c.image} alt={c.title} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' }} />
+                    <img src={getCachedMediaUrl(c.image)} alt={c.title} style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' }} />
                   </td>
                   <td style={{ padding: '16px 24px', fontWeight: '500' }}>{c.title}</td>
                   <td style={{ padding: '16px 24px', color: '#666' }}>{c.year}</td>

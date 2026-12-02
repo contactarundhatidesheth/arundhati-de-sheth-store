@@ -1,5 +1,6 @@
 import React from 'react';
 import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { readDB } from '@/lib/db';
 import { BannerMediaCard } from './BannerMediaCard';
 
 export const dynamic = 'force-dynamic';
@@ -97,7 +98,13 @@ const BANNERS_CONFIG: BannerConfig[] = [
 
 export default async function AdminBannersPage() {
   const supabase = getSupabaseAdmin();
-  const { data: sections } = await supabase.from('page_sections').select('*');
+  const { data: liveSections, error } = await supabase.from('page_sections').select('*');
+  let sections = liveSections;
+
+  if (error || !Array.isArray(sections)) {
+    const db = await readDB();
+    sections = db.pageSections || [];
+  }
 
   const sectionMap = new Map<string, any>();
   (sections || []).forEach((s: any) => {

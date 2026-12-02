@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from 'react';
 import { saveBannerSection, getDirectUploadUrl } from '@/app/admin/actions';
+import { getCachedMediaUrl } from '@/lib/images';
 
 interface BannerConfig {
   id: string;
@@ -20,7 +21,9 @@ interface BannerMediaCardProps {
 
 export function BannerMediaCard({ banner, currentImage, currentVideo }: BannerMediaCardProps) {
   const initialType: 'image' | 'video' =
-    banner.supportsVideo && (currentVideo ? 'video' : currentImage ? 'image' : banner.defaultMedia.endsWith('.mp4') ? 'video' : 'image');
+    banner.supportsVideo ? (currentVideo ? 'video' : currentImage ? 'image' : banner.defaultMedia.endsWith('.mp4') ? 'video' : 'image') : 'image';
+  const previewVideoUrl = getCachedMediaUrl(currentVideo);
+  const previewImageUrl = getCachedMediaUrl(currentImage);
 
   const [mediaType, setMediaType] = useState<'image' | 'video'>(initialType);
   const [uploading, setUploading] = useState(false);
@@ -166,7 +169,7 @@ export function BannerMediaCard({ banner, currentImage, currentVideo }: BannerMe
         {currentVideo ? (
           <div style={{ maxWidth: '400px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e0e0e0', background: '#000' }}>
             <video
-              src={currentVideo}
+              src={previewVideoUrl}
               autoPlay
               loop
               muted
@@ -178,7 +181,7 @@ export function BannerMediaCard({ banner, currentImage, currentVideo }: BannerMe
         ) : currentImage ? (
           <div style={{ maxWidth: '300px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e0e0e0', background: '#f5f5f5' }}>
             <img
-              src={currentImage}
+              src={previewImageUrl}
               alt="Banner Preview"
               style={{ width: '100%', maxHeight: '180px', objectFit: 'cover', display: 'block' }}
             />

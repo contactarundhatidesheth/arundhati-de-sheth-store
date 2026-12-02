@@ -1,5 +1,6 @@
 'use client';
 import React, { useState } from 'react';
+import { getCachedMediaUrl } from '@/lib/images';
 
 export function DeletableImageHelper({ defaultUrl, name }: { defaultUrl: string, name: string }) {
     const [url, setUrl] = useState(defaultUrl || '');
@@ -7,7 +8,7 @@ export function DeletableImageHelper({ defaultUrl, name }: { defaultUrl: string,
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {url && (
                 <div style={{ position: 'relative', width: 'fit-content' }}>
-                    <img src={url} alt="Current" style={{ height: '100px', borderRadius: '4px', border: '1px solid #ddd', objectFit: 'cover' }} />
+                    <img src={getCachedMediaUrl(url)} alt="Current" style={{ height: '100px', borderRadius: '4px', border: '1px solid #ddd', objectFit: 'cover' }} />
                     <button type="button" onClick={() => setUrl('')} style={{ position: 'absolute', top: '-8px', right: '-8px', background: '#e00000', color: 'white', borderRadius: '50%', width: '24px', height: '24px', border: 'none', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>&times;</button>
                 </div>
             )}
@@ -26,7 +27,7 @@ export function DeletableImageListHelper({ defaultUrls, name }: { defaultUrls: s
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '8px' }}>
                     {urls.map((u, i) => (
                         <div key={`${u}-${i}`} style={{ position: 'relative', width: 'fit-content', border: '1px solid #ddd', borderRadius: '4px', padding: '4px', background: '#f5f5f5' }}>
-                            <img src={u} alt={"Image " + i} style={{ height: '100px', minWidth: '100px', borderRadius: '4px', objectFit: 'cover', display: 'block' }} />
+                            <img src={getCachedMediaUrl(u)} alt={"Image " + i} style={{ height: '100px', minWidth: '100px', borderRadius: '4px', objectFit: 'cover', display: 'block' }} />
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', gap: '4px' }}>
                                 <button type="button" disabled={i === 0} onClick={(e) => {
                                     e.preventDefault();

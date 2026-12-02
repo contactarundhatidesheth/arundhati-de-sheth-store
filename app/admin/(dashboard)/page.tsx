@@ -2,6 +2,8 @@ import React from 'react';
 import Link from 'next/link';
 import { readDB } from '@/lib/db';
 import { createClient } from '@/utils/supabase/server';
+import { getCachedMediaUrl } from '@/lib/images';
+import { fetchRazorpayOrders } from '@/lib/razorpay-orders';
 
 export default async function AdminDashboard() {
   const db = await readDB();
@@ -11,8 +13,12 @@ export default async function AdminDashboard() {
   const totalBlogs = db.blogs.length;
 
   const supabase = createClient();
-  const { data: rawEvents } = await supabase.from('analytics_events').select('*');
-  const events = rawEvents || [];
+  const [{ data: rawEvents, error: eventsError }, razorpayOrders] = await Promise.all([
+    supabase.from('analytics_events').select('*'),
+    fetchRazorpayOrders(30),
+  ]);
+  const events = eventsError || !Array.isArray(rawEvents) ? [] : rawEvents;
+  const paidOrders = razorpayOrders.filter(o => o.status === 'Paid');
 
   const analytics = {
     visitors: events.filter(e => e.event_type === 'page_view').length,
@@ -26,11 +32,12 @@ export default async function AdminDashboard() {
     if (e.event_type === 'product_view' && e.product_id) {
       analytics.productViews[e.product_id] = (analytics.productViews[e.product_id] || 0) + 1;
     }
-    if (e.event_type === 'page_view') {
-      // Convert UTC to simple date string logic
+    if (e.event_type === 'page_view' && e.created_at) {
       const dateObj = new Date(e.created_at);
-      const dateStr = dateObj.toISOString().split('T')[0];
-      analytics.dailyVisitors[dateStr] = (analytics.dailyVisitors[dateStr] || 0) + 1;
+      if (!isNaN(dateObj.getTime())) {
+        const dateStr = dateObj.toISOString().split('T')[0];
+        analytics.dailyVisitors[dateStr] = (analytics.dailyVisitors[dateStr] || 0) + 1;
+      }
 
       if (e.source && e.source !== 'Internal') {
         analytics.referrers[e.source] = (analytics.referrers[e.source] || 0) + 1;
@@ -86,8 +93,8 @@ export default async function AdminDashboard() {
     <div>
       <div className="admin-page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
         <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', color: '#111', margin: 0 }}>Command Center</h1>
-        <span style={{ fontSize: '0.85rem', color: '#666', background: '#eaeaea', padding: '6px 12px', borderRadius: '4px' }}>
-          Real-time Analytics Active
+        <span style={{ fontSize: '0.85rem', color: eventsError ? '#92400e' : '#666', background: eventsError ? '#fef3c7' : '#eaeaea', padding: '6px 12px', borderRadius: '4px' }}>
+          {eventsError ? 'Snapshot + Razorpay Live Active' : 'Real-time Analytics Active'}
         </span>
       </div>
 
@@ -95,16 +102,26 @@ export default async function AdminDashboard() {
       <div className="admin-stats-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '20px', marginBottom: '40px' }}>
 
         <div className="admin-dashboard-card" style={{ background: '#fff', padding: '24px', borderRadius: '8px', border: '1px solid #eaeaea', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <h3 style={{ fontSize: '0.8rem', color: '#666', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>Total Visitors</h3>
+          <h3 style={{ fontSize: '0.8rem', color: '#666', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>
+            {eventsError ? 'Paid Orders (Razorpay)' : 'Total Visitors'}
+          </h3>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px' }}>
-            <p className="admin-dashboard-stat-val" style={{ fontSize: '2.5rem', fontWeight: '300', margin: 0, color: '#111' }}>{analytics.visitors.toLocaleString()}</p>
+            <p className="admin-dashboard-stat-val" style={{ fontSize: '2.5rem', fontWeight: '300', margin: 0, color: '#111' }}>
+              {eventsError ? paidOrders.length.toLocaleString() : analytics.visitors.toLocaleString()}
+            </p>
           </div>
         </div>
 
         <div className="admin-dashboard-card" style={{ background: '#fff', padding: '24px', borderRadius: '8px', border: '1px solid #eaeaea', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <h3 style={{ fontSize: '0.8rem', color: '#666', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>WhatsApp Inquiries</h3>
+          <h3 style={{ fontSize: '0.8rem', color: '#666', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>
+            {eventsError ? 'Recent Paid Volume' : 'WhatsApp Inquiries'}
+          </h3>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px' }}>
-            <p className="admin-dashboard-stat-val" style={{ fontSize: '2.5rem', fontWeight: '300', margin: 0, color: '#111' }}>{analytics.whatsappClicks.toLocaleString()}</p>
+            <p className="admin-dashboard-stat-val" style={{ fontSize: '2.5rem', fontWeight: '300', margin: 0, color: '#111' }}>
+              {eventsError
+                ? `₹${paidOrders.reduce((s, o) => s + o.amount, 0).toLocaleString('en-IN')}`
+                : analytics.whatsappClicks.toLocaleString()}
+            </p>
           </div>
         </div>
 
@@ -236,7 +253,7 @@ export default async function AdminDashboard() {
               {topProducts.map((p, idx) => (
                 <tr key={p.id} style={{ borderBottom: '1px solid #eaeaea' }}>
                   <td style={{ padding: '16px 0', display: 'flex', alignItems: 'center', gap: '14px' }}>
-                    <img src={p.images?.[0] || '/placeholder.png'} alt={p.title} style={{ width: '44px', height: '44px', objectFit: 'cover', borderRadius: '4px', flexShrink: 0 }} />
+                    <img src={getCachedMediaUrl(p.images?.[0]) || '/placeholder.png'} alt={p.title} style={{ width: '44px', height: '44px', objectFit: 'cover', borderRadius: '4px', flexShrink: 0 }} />
                     <span style={{ fontWeight: '500', color: '#111' }}>{p.title}</span>
                   </td>
                   <td style={{ padding: '16px 0', color: '#666', fontSize: '0.9rem' }}>{p.collection}</td>

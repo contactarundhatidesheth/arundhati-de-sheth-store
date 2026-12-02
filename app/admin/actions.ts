@@ -201,7 +201,8 @@ export async function saveCatalogue(formData: FormData) {
     sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
   };
 
-  await supabase.from('catalogues').upsert(payload);
+  const { error } = await supabase.from('catalogues').upsert(payload);
+  if (error) throw new Error(error.message);
 
   revalidatePath('/admin/catalogues');
   revalidatePath('/collections');
@@ -239,7 +240,8 @@ export async function saveBlog(formData: FormData) {
     sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
   };
 
-  await supabase.from('blogs').upsert(payload);
+  const { error } = await supabase.from('blogs').upsert(payload);
+  if (error) throw new Error(error.message);
 
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');
@@ -282,7 +284,8 @@ export async function saveTestimonial(formData: FormData) {
     sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
   };
 
-  await supabase.from('testimonials').upsert(payload);
+  const { error } = await supabase.from('testimonials').upsert(payload);
+  if (error) throw new Error(error.message);
 
   revalidatePath('/admin/testimonials');
   revalidatePath('/');
@@ -341,7 +344,8 @@ export async function saveTimelineEvent(formData: FormData) {
     sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
   };
 
-  await supabase.from('timeline_events').upsert(payload);
+  const { error } = await supabase.from('timeline_events').upsert(payload);
+  if (error) throw new Error(error.message);
 
   revalidatePath('/admin/timeline');
   revalidatePath('/timeline');
@@ -427,7 +431,10 @@ export async function saveSeenOnFeature(formData: FormData) {
     sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
   };
 
-  await supabase.from('seen_on_features').upsert(payload);
+  const { error } = await supabase.from('seen_on_features').upsert(payload);
+  if (error) {
+    return { success: false, error: error.message };
+  }
 
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');

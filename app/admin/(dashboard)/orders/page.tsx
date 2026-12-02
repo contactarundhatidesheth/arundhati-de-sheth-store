@@ -2,81 +2,98 @@ import React from 'react';
 import { getSupabaseAdmin } from '@/utils/supabase-admin';
 import { revalidatePath } from 'next/cache';
 import { sendOrderTrackingEmail, sendOrderConfirmation, sendAdminOrderAlert } from '@/lib/email';
+import { fetchRazorpayOrders, AdminOrderRecord } from '@/lib/razorpay-orders';
+
 export const dynamic = 'force-dynamic';
 
 export default async function OrdersAdminPage() {
   const supabase = getSupabaseAdmin();
 
-  // Fetch orders directly, thanks to our RLS policy we get all orders if admin
-  const { data: orders, error } = await supabase
+  const { data: supabaseOrders, error } = await supabase
     .from('orders')
     .select('*')
     .order('created_at', { ascending: false });
 
-  if (error) {
-    return <div>Error loading orders: {error.message}</div>;
+  let usingRazorpayFallback = false;
+  let orders: AdminOrderRecord[] = [];
+
+  if (error || !Array.isArray(supabaseOrders)) {
+    usingRazorpayFallback = true;
+    orders = await fetchRazorpayOrders(50);
+  } else {
+    orders = supabaseOrders.map((o: any) => ({ ...o, source: 'supabase' as const }));
   }
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
         <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', margin: 0 }}>Orders</h1>
+        {usingRazorpayFallback && (
+          <span style={{ fontSize: '0.82rem', background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '6px 12px', borderRadius: '4px' }}>
+            Live Synced from Razorpay API
+          </span>
+        )}
       </div>
 
-      <details style={{ marginBottom: '32px', background: '#fff', padding: '16px 24px', borderRadius: '8px', border: '1px solid #eaeaea' }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '1.05rem', color: '#111' }}>
-          + Add Manual Order
-        </summary>
-        <form action={async (formData) => {
-          "use server";
-          const supabaseAdmin = getSupabaseAdmin();
+      {!usingRazorpayFallback && (
+        <details style={{ marginBottom: '32px', background: '#fff', padding: '16px 24px', borderRadius: '8px', border: '1px solid #eaeaea' }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '1.05rem', color: '#111' }}>
+            + Add Manual Order
+          </summary>
+          <form action={async (formData) => {
+            "use server";
+            const supabaseAdmin = getSupabaseAdmin();
 
-          const manualOrder = {
-            user_id: null,
-            user_email: formData.get('email') as string,
-            user_phone: formData.get('phone') as string,
-            razorpay_order_id: `manual_${Date.now()}`,
-            amount: parseInt(formData.get('amount') as string),
-            status: 'Accepted',
-            shipping_address: {
-              name: formData.get('name'),
-              line1: formData.get('line1'),
-              city: formData.get('city'),
-              state: formData.get('state'),
-              zip: formData.get('zip'),
-              tracking_number: null
-            },
-            items: [{
-              product: { id: "manual_item", title: formData.get('productTitle'), price: parseInt(formData.get('amount') as string), images: ["/brand/logo-black.png"] },
-              quantity: parseInt(formData.get('quantity') as string) || 1
-            }]
-          };
+            const manualOrder = {
+              user_id: null,
+              user_email: formData.get('email') as string,
+              user_phone: formData.get('phone') as string,
+              razorpay_order_id: `manual_${Date.now()}`,
+              amount: parseInt(formData.get('amount') as string, 10),
+              status: 'Accepted',
+              shipping_address: {
+                name: formData.get('name'),
+                line1: formData.get('line1'),
+                city: formData.get('city'),
+                state: formData.get('state'),
+                zip: formData.get('zip'),
+                tracking_number: null
+              },
+              items: [{
+                product: { id: "manual_item", title: formData.get('productTitle'), price: parseInt(formData.get('amount') as string, 10), images: ["/brand/logo-black.png"] },
+                quantity: parseInt(formData.get('quantity') as string, 10) || 1
+              }]
+            };
 
-          await supabaseAdmin.from('orders').insert({ ...manualOrder });
-          revalidatePath('/admin/orders');
-        }} style={{ marginTop: '24px' }}>
-          <div className="admin-form-grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-            <input name="name" placeholder="Guest Full Name" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            <input name="email" type="email" placeholder="Guest Email" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            <input name="phone" placeholder="Guest Phone" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            <input name="line1" placeholder="Delivery Address Line 1" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            <input name="city" placeholder="City" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <input name="state" placeholder="State/Province" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-              <input name="zip" placeholder="Postal Code" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+            const { error: insertError } = await supabaseAdmin.from('orders').insert({ ...manualOrder });
+            if (insertError) {
+              throw new Error(insertError.message);
+            }
+            revalidatePath('/admin/orders');
+          }} style={{ marginTop: '24px' }}>
+            <div className="admin-form-grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+              <input name="name" placeholder="Guest Full Name" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              <input name="email" type="email" placeholder="Guest Email" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              <input name="phone" placeholder="Guest Phone" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              <input name="line1" placeholder="Delivery Address Line 1" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              <input name="city" placeholder="City" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <input name="state" placeholder="State/Province" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+                <input name="zip" placeholder="Postal Code" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #eaeaea', margin: '16px 0', paddingTop: '16px' }} />
+
+              <input name="productTitle" placeholder="Detailed Item Name" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <input name="quantity" type="number" defaultValue={1} min={1} required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+                <input name="amount" type="number" placeholder="Total Cost (INR)" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
+              </div>
             </div>
-
-            <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #eaeaea', margin: '16px 0', paddingTop: '16px' }} />
-
-            <input name="productTitle" placeholder="Detailed Item Name" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <input name="quantity" type="number" defaultValue={1} min={1} required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-              <input name="amount" type="number" placeholder="Total Cost (INR)" required style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px' }} />
-            </div>
-          </div>
-          <button type="submit" style={{ marginTop: '24px', width: '100%', padding: '16px', background: '#000', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Create & Inject Manual Order</button>
-        </form>
-      </details>
+            <button type="submit" style={{ marginTop: '24px', width: '100%', padding: '16px', background: '#000', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Create & Inject Manual Order</button>
+          </form>
+        </details>
+      )}
 
       {(!orders || orders.length === 0) ? (
         <div style={{ padding: '32px', background: '#fff', borderRadius: '8px', border: '1px solid #eaeaea' }}>
@@ -86,9 +103,25 @@ export default async function OrdersAdminPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           {orders.map((order) => (
             <div key={order.id} style={{ background: '#fff', padding: '24px', borderRadius: '8px', border: '1px solid #eaeaea' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', paddingBottom: '16px', borderBottom: '1px solid #f0f0f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', paddingBottom: '16px', borderBottom: '1px solid #f0f0f0', flexWrap: 'wrap', gap: '16px' }}>
                 <div>
-                  <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '4px' }}>Order #{order.id.slice(0, 8)}</h3>
+                  <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '4px' }}>
+                    Order #{order.id.slice(0, 14)}
+                    <span
+                      style={{
+                        marginLeft: '10px',
+                        padding: '3px 8px',
+                        borderRadius: '10px',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        textTransform: 'uppercase',
+                        background: order.status === 'Paid' || order.status === 'Accepted' || order.status === 'Delivered' ? '#e6f7ed' : '#fef3c7',
+                        color: order.status === 'Paid' || order.status === 'Accepted' || order.status === 'Delivered' ? '#166534' : '#92400e',
+                      }}
+                    >
+                      {order.status}
+                    </span>
+                  </h3>
                   <p style={{ fontSize: '0.85rem', color: '#666' }}>Placed on {new Date(order.created_at).toLocaleString()}</p>
                   <p style={{ fontSize: '0.85rem', color: '#666', marginTop: '4px' }}>Name: <strong>{order.shipping_address?.name || 'N/A'}</strong></p>
                   <p style={{ fontSize: '0.85rem', color: '#666' }}>Email: {order.user_email}</p>
@@ -96,53 +129,61 @@ export default async function OrdersAdminPage() {
                   <div style={{ marginTop: '12px', padding: '12px', background: '#f8f8f8', border: '1px dashed #d0d0d0', borderRadius: '4px' }}>
                     <p style={{ fontSize: '0.8rem', color: '#555', margin: 0 }}>Gateway: <strong>{order.razorpay_order_id?.startsWith('manual_') ? 'Manual Entry' : 'Razorpay Secure'}</strong></p>
                     <p style={{ fontSize: '0.8rem', color: '#555', margin: '4px 0 0 0', fontFamily: 'monospace' }}>TXN REF: {order.razorpay_order_id}</p>
+                    {order.razorpay_payment_id && (
+                      <p style={{ fontSize: '0.8rem', color: '#555', margin: '4px 0 0 0', fontFamily: 'monospace' }}>PAY ID: {order.razorpay_payment_id}</p>
+                    )}
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'flex-end' }}>
-                  <form action={async (formData) => {
-                    "use server";
-                    const supabaseServer = getSupabaseAdmin();
-                    const newStatus = formData.get('status') as string;
-                    const trackingNumber = formData.get('trackingNumber') as string;
-                    const updatedShipping = { ...order.shipping_address, tracking_number: trackingNumber || null };
-                    await supabaseServer.from('orders').update({
-                      status: newStatus,
-                      shipping_address: updatedShipping
-                    }).eq('id', order.id);
+                  {!usingRazorpayFallback && (
+                    <form action={async (formData) => {
+                      "use server";
+                      const supabaseServer = getSupabaseAdmin();
+                      const newStatus = formData.get('status') as string;
+                      const trackingNumber = formData.get('trackingNumber') as string;
+                      const updatedShipping = { ...order.shipping_address, tracking_number: trackingNumber || null };
+                      const { error: updateErr } = await supabaseServer.from('orders').update({
+                        status: newStatus,
+                        shipping_address: updatedShipping
+                      }).eq('id', order.id);
 
-                    // Dispatch conditional execution based on Courier logic
-                    const wasShipped = order.status === 'Shipped';
-                    const oldTracking = order.shipping_address?.tracking_number;
-                    if (newStatus === 'Shipped' && trackingNumber && (!wasShipped || trackingNumber !== oldTracking)) {
-                      await sendOrderTrackingEmail(
-                        order.user_email,
-                        order.shipping_address?.name || 'Valued Client',
-                        order.id,
-                        trackingNumber
-                      );
-                    }
+                      if (updateErr) {
+                        throw new Error(updateErr.message);
+                      }
 
-                    revalidatePath('/admin/orders');
-                  }} style={{ display: 'flex', gap: '8px', alignItems: 'center', background: '#f5f5f5', padding: '12px', borderRadius: '8px' }}>
-                    <select name="status" defaultValue={order.status} style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem' }}>
-                      <option value="Pending">Pending</option>
-                      <option value="Paid">Paid</option>
-                      <option value="Accepted">Accepted</option>
-                      <option value="Packaging">Packaging</option>
-                      <option value="Shipped">Shipped</option>
-                      <option value="Delivered">Delivered</option>
-                    </select>
-                    <input name="trackingNumber" defaultValue={order.shipping_address?.tracking_number || ''} placeholder="Docket Tracking Number" style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem', width: '200px' }} />
-                    <button type="submit" style={{ padding: '6px 16px', background: '#000', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '0.85rem' }}>Update</button>
-                  </form>
+                      const wasShipped = order.status === 'Shipped';
+                      const oldTracking = order.shipping_address?.tracking_number;
+                      if (newStatus === 'Shipped' && trackingNumber && (!wasShipped || trackingNumber !== oldTracking)) {
+                        await sendOrderTrackingEmail(
+                          order.user_email,
+                          order.shipping_address?.name || 'Valued Client',
+                          order.id,
+                          trackingNumber
+                        );
+                      }
+
+                      revalidatePath('/admin/orders');
+                    }} style={{ display: 'flex', gap: '8px', alignItems: 'center', background: '#f5f5f5', padding: '12px', borderRadius: '8px' }}>
+                      <select name="status" defaultValue={order.status} style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem' }}>
+                        <option value="Pending">Pending</option>
+                        <option value="Paid">Paid</option>
+                        <option value="Accepted">Accepted</option>
+                        <option value="Packaging">Packaging</option>
+                        <option value="Shipped">Shipped</option>
+                        <option value="Delivered">Delivered</option>
+                      </select>
+                      <input name="trackingNumber" defaultValue={order.shipping_address?.tracking_number || ''} placeholder="Docket Tracking Number" style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem', width: '200px' }} />
+                      <button type="submit" style={{ padding: '6px 16px', background: '#000', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '0.85rem' }}>Update</button>
+                    </form>
+                  )}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {order.status !== 'Pending' && (
+                    {order.status !== 'Pending' && order.status !== 'Attempted' && order.user_email && order.user_email !== 'N/A' && (
                       <form action={async () => {
                         "use server";
                         const details = {
                           orderId: order.id,
                           razorpayOrderId: order.razorpay_order_id,
-                          razorpayPaymentId: order.razorpay_payment_id,
+                          razorpayPaymentId: order.razorpay_payment_id || undefined,
                           customerEmail: order.user_email,
                           customerPhone: order.user_phone,
                           customerName: order.shipping_address?.name || '',
@@ -161,7 +202,7 @@ export default async function OrdersAdminPage() {
                         </button>
                       </form>
                     )}
-                    <p style={{ fontSize: '1.2rem', fontWeight: 600, margin: 0 }}>₹{order.amount.toLocaleString('en-IN')}</p>
+                    <p style={{ fontSize: '1.2rem', fontWeight: 600, margin: 0 }}>₹{(order.amount || 0).toLocaleString('en-IN')}</p>
                   </div>
                 </div>
               </div>
@@ -169,10 +210,10 @@ export default async function OrdersAdminPage() {
               <div>
                 <h4 style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Items</h4>
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {(order.items as any[]).map((item, idx) => (
+                  {((order.items as any[]) || []).map((item, idx) => (
                     <li key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-                      <span>{item.quantity}x {item.product.title}</span>
-                      <span>₹{(item.product.price * item.quantity).toLocaleString('en-IN')}</span>
+                      <span>{item.quantity}x {item.product?.title || 'Jewellery Piece'}</span>
+                      <span>₹{((item.product?.price || 0) * (item.quantity || 1)).toLocaleString('en-IN')}</span>
                     </li>
                   ))}
                 </ul>
@@ -183,7 +224,7 @@ export default async function OrdersAdminPage() {
                 <p style={{ fontSize: '0.9rem', color: '#444', lineHeight: 1.5 }}>
                   {order.shipping_address?.line1}<br />
                   {order.shipping_address?.line2 && <>{order.shipping_address.line2}<br /></>}
-                  {order.shipping_address?.city}, {order.shipping_address?.state} {order.shipping_address?.zip || order.shipping_address?.postalCode}<br />
+                  {[order.shipping_address?.city, order.shipping_address?.state].filter(Boolean).join(', ')} {order.shipping_address?.zip || order.shipping_address?.postalCode}<br />
                 </p>
               </div>
             </div>

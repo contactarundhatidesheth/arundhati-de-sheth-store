@@ -2,6 +2,7 @@ import React from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AdminSidebar } from './AdminSidebar';
+import { isSupabaseQuotaRestricted } from '@/lib/razorpay-orders';
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = cookies();
@@ -11,10 +12,29 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     redirect('/admin/login');
   }
 
+  const supabaseStatus = await isSupabaseQuotaRestricted();
+
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: '#f5f5f5', color: '#111' }}>
       <AdminSidebar />
       <main className="admin-main-content">
+        {supabaseStatus.restricted && (
+          <div
+            style={{
+              background: '#fffbeb',
+              border: '1px solid #f59e0b',
+              color: '#92400e',
+              padding: '12px 16px',
+              borderRadius: '6px',
+              marginBottom: '24px',
+              fontSize: '0.88rem',
+              lineHeight: 1.5,
+            }}
+          >
+            <strong>Read-Only Snapshot Mode:</strong> Supabase Free Tier quota is currently restricted (402).
+            The live storefront, Cloudflare CDN media, coupons, emails, and Razorpay payments remain 100% online, and live orders are synced from Razorpay. Editing or saving CMS records requires restoring Supabase quota.
+          </div>
+        )}
         {children}
       </main>
       <style>{`
