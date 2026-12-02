@@ -46,6 +46,22 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           width: 100%;
           box-sizing: border-box;
         }
+        .admin-main-content input:not([type="checkbox"]):not([type="radio"]),
+        .admin-main-content select,
+        .admin-main-content textarea {
+          box-sizing: border-box;
+          max-width: 100%;
+        }
+        .admin-form-grid-2 {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 16px;
+        }
+        .admin-form-grid-3 {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 16px;
+        }
         @media (max-width: 900px) {
           .admin-main-content {
             padding: 72px 14px 40px !important;
