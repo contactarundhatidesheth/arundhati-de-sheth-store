@@ -16,7 +16,6 @@ const NAV_LINKS = [
   { href: '/admin/testimonials', label: 'Testimonials' },
   { href: '/admin/timeline', label: 'Timeline Events' },
   { href: '/admin/inquiries', label: 'Inquiries CRM' },
-  { href: '/admin/import', label: 'Data Sync & Import' },
   { href: '/admin/security', label: 'Security & Password' },
 ];
 

@@ -1,5 +1,4 @@
 import React from 'react';
-import Link from 'next/link';
 import { getD1, requireD1, mapOrderRow, generateId } from '@/lib/d1';
 import { revalidatePath } from 'next/cache';
 import { sendOrderTrackingEmail, sendOrderConfirmation, sendAdminOrderAlert } from '@/lib/email';
@@ -20,8 +19,7 @@ export default async function OrdersAdminPage() {
     const initialRes = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
     const initialOrders = (initialRes.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
 
-    // Automatically backfill any missing Razorpay orders into D1 if fewer than 60 rows exist (or first sync)
-    if (initialOrders.length <= 50) {
+    if (initialOrders.length === 0) {
       try {
         await syncRazorpayOrdersToD1();
         const syncedRes = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
@@ -36,31 +34,8 @@ export default async function OrdersAdminPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', margin: 0 }}>Orders ({orders.length})</h1>
-        </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {!usingRazorpayFallback && (
-            <form action={async () => {
-              "use server";
-              await syncRazorpayOrdersToD1();
-              revalidatePath('/admin/orders');
-            }}>
-              <button type="submit" style={{ padding: '8px 14px', background: '#fff', color: '#111', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', fontSize: '0.82rem', fontWeight: 500 }}>
-                Sync All Razorpay Orders
-              </button>
-            </form>
-          )}
-          <Link href="/admin/import" style={{ padding: '8px 14px', background: '#111', color: '#fff', borderRadius: '4px', textDecoration: 'none', fontSize: '0.82rem', fontWeight: 500 }}>
-            Import Supabase History
-          </Link>
-          {usingRazorpayFallback && (
-            <span style={{ fontSize: '0.82rem', background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '6px 12px', borderRadius: '4px' }}>
-              Live Synced from Razorpay API
-            </span>
-          )}
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
+        <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', margin: 0 }}>Orders</h1>
       </div>
 
       {!usingRazorpayFallback && (
