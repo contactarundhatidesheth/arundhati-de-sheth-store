@@ -44,30 +44,40 @@ export async function isDatabaseBound(): Promise<{ connected: boolean; reason?: 
   }
 }
 
-export async function fetchRazorpayOrders(limit = 50): Promise<AdminOrderRecord[]> {
+async function fetchAllPaginated(endpoint: string, authHeader: string, maxItems = 500): Promise<any[]> {
+  const all: any[] = [];
+  let skip = 0;
+  const pageSize = 100;
+
+  while (all.length < maxItems) {
+    const res = await fetch(`https://api.razorpay.com/v1/${endpoint}?count=${pageSize}&skip=${skip}`, {
+      headers: { Authorization: authHeader },
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      console.error(`Failed to fetch Razorpay ${endpoint}:`, res.status);
+      break;
+    }
+    const data: any = await res.json();
+    const items = Array.isArray(data?.items) ? data.items : [];
+    all.push(...items);
+    if (items.length < pageSize) break;
+    skip += pageSize;
+  }
+
+  return all;
+}
+
+export async function fetchRazorpayOrders(maxItems = 500): Promise<AdminOrderRecord[]> {
   try {
     const authHeader = 'Basic ' + Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64');
-    const [ordersRes, paymentsRes] = await Promise.all([
-      fetch(`https://api.razorpay.com/v1/orders?count=${limit}`, {
-        headers: { Authorization: authHeader },
-        cache: 'no-store',
-      }),
-      fetch(`https://api.razorpay.com/v1/payments?count=100`, {
-        headers: { Authorization: authHeader },
-        cache: 'no-store',
-      }),
+    const [rawOrders, rawPayments] = await Promise.all([
+      fetchAllPaginated('orders', authHeader, maxItems),
+      fetchAllPaginated('payments', authHeader, Math.max(maxItems, 500)),
     ]);
 
-    if (!ordersRes.ok) {
-      console.error('Failed to fetch Razorpay orders:', ordersRes.status);
-      return [];
-    }
-
-    const ordersData: any = await ordersRes.json();
-    const paymentsData: any = paymentsRes.ok ? await paymentsRes.json() : { items: [] };
-
     const paymentByOrder = new Map<string, any>();
-    for (const p of paymentsData.items || []) {
+    for (const p of rawPayments) {
       if (!p?.order_id) continue;
       const existing = paymentByOrder.get(p.order_id);
       if (!existing || p.status === 'captured' || p.status === 'authorized') {
@@ -75,7 +85,7 @@ export async function fetchRazorpayOrders(limit = 50): Promise<AdminOrderRecord[
       }
     }
 
-    return (ordersData.items || []).map((ro: any) => {
+    return rawOrders.map((ro: any) => {
       const notes = ro.notes || {};
       const payment = paymentByOrder.get(ro.id);
 
@@ -156,4 +166,38 @@ export async function fetchRazorpayOrders(limit = 50): Promise<AdminOrderRecord[
     console.error('fetchRazorpayOrders failed:', err);
     return [];
   }
+}
+
+export async function syncRazorpayOrdersToD1(): Promise<{ synced: number; totalRazorpay: number }> {
+  const d1 = await getD1();
+  const rzpOrders = await fetchRazorpayOrders(500);
+  if (!d1 || rzpOrders.length === 0) {
+    return { synced: 0, totalRazorpay: rzpOrders.length };
+  }
+
+  const stmts = rzpOrders.map((o) =>
+    d1
+      .prepare(
+        `INSERT OR IGNORE INTO orders (id, user_id, user_email, user_phone, razorpay_order_id, razorpay_payment_id, amount, status, shipping_address, items, created_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        o.id,
+        o.user_email,
+        o.user_phone,
+        o.razorpay_order_id,
+        o.razorpay_payment_id || null,
+        o.amount,
+        o.status,
+        JSON.stringify(o.shipping_address || {}),
+        JSON.stringify(o.items || []),
+        o.created_at
+      )
+  );
+
+  for (let i = 0; i < stmts.length; i += 40) {
+    await d1.batch(stmts.slice(i, i + 40));
+  }
+
+  return { synced: rzpOrders.length, totalRazorpay: rzpOrders.length };
 }

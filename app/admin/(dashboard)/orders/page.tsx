@@ -1,8 +1,9 @@
 import React from 'react';
+import Link from 'next/link';
 import { getD1, requireD1, mapOrderRow, generateId } from '@/lib/d1';
 import { revalidatePath } from 'next/cache';
 import { sendOrderTrackingEmail, sendOrderConfirmation, sendAdminOrderAlert } from '@/lib/email';
-import { fetchRazorpayOrders, AdminOrderRecord } from '@/lib/razorpay-orders';
+import { fetchRazorpayOrders, syncRazorpayOrdersToD1, AdminOrderRecord } from '@/lib/razorpay-orders';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,59 +15,52 @@ export default async function OrdersAdminPage() {
 
   if (!d1) {
     usingRazorpayFallback = true;
-    orders = await fetchRazorpayOrders(50);
+    orders = await fetchRazorpayOrders(500);
   } else {
-    const res = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
-    const d1Orders = (res.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
+    const initialRes = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+    const initialOrders = (initialRes.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
 
-    if (d1Orders.length === 0) {
-      // Seed historical Razorpay orders once into D1 so all past orders can also be updated/tracked cleanly
-      const rzpOrders = await fetchRazorpayOrders(50);
-      if (rzpOrders.length > 0) {
-        try {
-          const stmts = rzpOrders.map((o) =>
-            d1
-              .prepare(
-                `INSERT OR IGNORE INTO orders (id, user_id, user_email, user_phone, razorpay_order_id, razorpay_payment_id, amount, status, shipping_address, items, created_at)
-                 VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-              )
-              .bind(
-                o.id,
-                o.user_email,
-                o.user_phone,
-                o.razorpay_order_id,
-                o.razorpay_payment_id || null,
-                o.amount,
-                o.status,
-                JSON.stringify(o.shipping_address || {}),
-                JSON.stringify(o.items || []),
-                o.created_at
-              )
-          );
-          for (let i = 0; i < stmts.length; i += 40) {
-            await d1.batch(stmts.slice(i, i + 40));
-          }
-          const syncedRes = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
-          orders = (syncedRes.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
-        } catch {
-          orders = rzpOrders;
-          usingRazorpayFallback = true;
-        }
+    // Automatically backfill any missing Razorpay orders into D1 if fewer than 60 rows exist (or first sync)
+    if (initialOrders.length <= 50) {
+      try {
+        await syncRazorpayOrdersToD1();
+        const syncedRes = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+        orders = (syncedRes.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
+      } catch {
+        orders = initialOrders;
       }
     } else {
-      orders = d1Orders;
+      orders = initialOrders;
     }
   }
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
-        <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', margin: 0 }}>Orders</h1>
-        {usingRazorpayFallback && (
-          <span style={{ fontSize: '0.82rem', background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '6px 12px', borderRadius: '4px' }}>
-            Live Synced from Razorpay API
-          </span>
-        )}
+        <div>
+          <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', margin: 0 }}>Orders ({orders.length})</h1>
+        </div>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {!usingRazorpayFallback && (
+            <form action={async () => {
+              "use server";
+              await syncRazorpayOrdersToD1();
+              revalidatePath('/admin/orders');
+            }}>
+              <button type="submit" style={{ padding: '8px 14px', background: '#fff', color: '#111', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', fontSize: '0.82rem', fontWeight: 500 }}>
+                Sync All Razorpay Orders
+              </button>
+            </form>
+          )}
+          <Link href="/admin/import" style={{ padding: '8px 14px', background: '#111', color: '#fff', borderRadius: '4px', textDecoration: 'none', fontSize: '0.82rem', fontWeight: 500 }}>
+            Import Supabase History
+          </Link>
+          {usingRazorpayFallback && (
+            <span style={{ fontSize: '0.82rem', background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '6px 12px', borderRadius: '4px' }}>
+              Live Synced from Razorpay API
+            </span>
+          )}
+        </div>
       </div>
 
       {!usingRazorpayFallback && (
