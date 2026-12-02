@@ -1,18 +1,19 @@
 import React from 'react';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1 } from '@/lib/d1';
 import { deleteInquiry } from '@/app/admin/actions';
 
 export const dynamic = 'force-dynamic';
 
 export default async function InquiriesPage() {
-    const supabase = getSupabaseAdmin();
-    const { data: inquiries, error } = await supabase
-        .from('contact_inquiries')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-    if (error) {
-        console.error("Failed to load inquiries:", error);
+    let inquiries: any[] = [];
+    try {
+        const d1 = await getD1();
+        if (d1) {
+            const res = await d1.prepare('SELECT * FROM contact_inquiries ORDER BY created_at DESC').all();
+            inquiries = res.results || [];
+        }
+    } catch (error) {
+        console.error("Failed to load inquiries from D1:", error);
     }
 
     return (

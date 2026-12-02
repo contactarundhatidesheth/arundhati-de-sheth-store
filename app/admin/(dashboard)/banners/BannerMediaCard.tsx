@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { saveBannerSection, getDirectUploadUrl } from '@/app/admin/actions';
+import { saveBannerSection } from '@/app/admin/actions';
 import { getCachedMediaUrl } from '@/lib/images';
 
 interface BannerConfig {
@@ -49,58 +49,54 @@ export function BannerMediaCard({ banner, currentImage, currentVideo }: BannerMe
       let activeImageUrl = currentImage;
       let activeVideoUrl = currentVideo;
 
-      // 1. Direct upload video file if selected
+      // 1. Upload video file if selected (stored in Cloudflare D1 up to 4.5MB)
       const videoFile = videoInputRef.current?.files?.[0];
       if (banner.supportsVideo && mediaType === 'video' && videoFile) {
-        if (videoFile.size > 52428800) {
+        if (videoFile.size > 4.5 * 1024 * 1024) {
           throw new Error(
-            `Video file "${videoFile.name}" is ${(videoFile.size / (1024 * 1024)).toFixed(1)}MB, which exceeds the 50MB storage limit. Please compress it or use a hosted video URL.`
+            `Video file "${videoFile.name}" is ${(videoFile.size / (1024 * 1024)).toFixed(1)}MB, which exceeds the 4.5MB D1 upload limit. Please compress it under 4.5MB.`
           );
         }
 
-        setUploadStatus(`Uploading video "${videoFile.name}" directly to storage...`);
-        const { signedUrl, publicUrl } = await getDirectUploadUrl(videoFile.name, videoFile.type);
-
-        const uploadRes = await fetch(signedUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': videoFile.type || 'video/mp4',
-          },
-          body: videoFile,
+        setUploadStatus(`Uploading video "${videoFile.name}" to Cloudflare D1...`);
+        const uploadBody = new FormData();
+        uploadBody.set('file', videoFile);
+        const uploadRes = await fetch('/api/admin/upload', {
+          method: 'POST',
+          body: uploadBody,
         });
+        const uploadJson: any = await uploadRes.json().catch(() => ({}));
 
-        if (!uploadRes.ok) {
-          throw new Error(`Video upload failed (${uploadRes.status}): ${await uploadRes.text()}`);
+        if (!uploadRes.ok || !uploadJson?.url) {
+          throw new Error(uploadJson?.error || `Video upload failed (${uploadRes.status})`);
         }
 
-        activeVideoUrl = publicUrl;
+        activeVideoUrl = uploadJson.url;
       }
 
-      // 2. Direct upload image file if selected
+      // 2. Upload image file if selected (stored in Cloudflare D1 up to 4.5MB)
       const imageFile = imageInputRef.current?.files?.[0];
       if ((!banner.supportsVideo || mediaType === 'image') && imageFile) {
-        if (imageFile.size > 52428800) {
+        if (imageFile.size > 4.5 * 1024 * 1024) {
           throw new Error(
-            `Image file "${imageFile.name}" is ${(imageFile.size / (1024 * 1024)).toFixed(1)}MB, which exceeds the 50MB limit.`
+            `Image file "${imageFile.name}" is ${(imageFile.size / (1024 * 1024)).toFixed(1)}MB, which exceeds the 4.5MB D1 upload limit. Please compress it under 4.5MB.`
           );
         }
 
-        setUploadStatus(`Uploading image "${imageFile.name}" directly to storage...`);
-        const { signedUrl, publicUrl } = await getDirectUploadUrl(imageFile.name, imageFile.type);
-
-        const uploadRes = await fetch(signedUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': imageFile.type || 'image/jpeg',
-          },
-          body: imageFile,
+        setUploadStatus(`Uploading image "${imageFile.name}" to Cloudflare D1...`);
+        const uploadBody = new FormData();
+        uploadBody.set('file', imageFile);
+        const uploadRes = await fetch('/api/admin/upload', {
+          method: 'POST',
+          body: uploadBody,
         });
+        const uploadJson: any = await uploadRes.json().catch(() => ({}));
 
-        if (!uploadRes.ok) {
-          throw new Error(`Image upload failed (${uploadRes.status}): ${await uploadRes.text()}`);
+        if (!uploadRes.ok || !uploadJson?.url) {
+          throw new Error(uploadJson?.error || `Image upload failed (${uploadRes.status})`);
         }
 
-        activeImageUrl = publicUrl;
+        activeImageUrl = uploadJson.url;
       }
 
       // Set media values

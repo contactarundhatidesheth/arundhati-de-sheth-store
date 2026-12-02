@@ -1,5 +1,5 @@
 import React from 'react';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1, requireD1, mapOrderRow, generateId } from '@/lib/d1';
 import { revalidatePath } from 'next/cache';
 import { sendOrderTrackingEmail, sendOrderConfirmation, sendAdminOrderAlert } from '@/lib/email';
 import { fetchRazorpayOrders, AdminOrderRecord } from '@/lib/razorpay-orders';
@@ -7,21 +7,55 @@ import { fetchRazorpayOrders, AdminOrderRecord } from '@/lib/razorpay-orders';
 export const dynamic = 'force-dynamic';
 
 export default async function OrdersAdminPage() {
-  const supabase = getSupabaseAdmin();
-
-  const { data: supabaseOrders, error } = await supabase
-    .from('orders')
-    .select('*')
-    .order('created_at', { ascending: false });
+  const d1 = await getD1();
 
   let usingRazorpayFallback = false;
   let orders: AdminOrderRecord[] = [];
 
-  if (error || !Array.isArray(supabaseOrders)) {
+  if (!d1) {
     usingRazorpayFallback = true;
     orders = await fetchRazorpayOrders(50);
   } else {
-    orders = supabaseOrders.map((o: any) => ({ ...o, source: 'supabase' as const }));
+    const res = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+    const d1Orders = (res.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
+
+    if (d1Orders.length === 0) {
+      // Seed historical Razorpay orders once into D1 so all past orders can also be updated/tracked cleanly
+      const rzpOrders = await fetchRazorpayOrders(50);
+      if (rzpOrders.length > 0) {
+        try {
+          const stmts = rzpOrders.map((o) =>
+            d1
+              .prepare(
+                `INSERT OR IGNORE INTO orders (id, user_id, user_email, user_phone, razorpay_order_id, razorpay_payment_id, amount, status, shipping_address, items, created_at)
+                 VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                o.id,
+                o.user_email,
+                o.user_phone,
+                o.razorpay_order_id,
+                o.razorpay_payment_id || null,
+                o.amount,
+                o.status,
+                JSON.stringify(o.shipping_address || {}),
+                JSON.stringify(o.items || []),
+                o.created_at
+              )
+          );
+          for (let i = 0; i < stmts.length; i += 40) {
+            await d1.batch(stmts.slice(i, i + 40));
+          }
+          const syncedRes = await d1.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+          orders = (syncedRes.results || []).map((row: any) => ({ ...mapOrderRow(row), source: 'd1' as const }));
+        } catch {
+          orders = rzpOrders;
+          usingRazorpayFallback = true;
+        }
+      }
+    } else {
+      orders = d1Orders;
+    }
   }
 
   return (
@@ -42,33 +76,41 @@ export default async function OrdersAdminPage() {
           </summary>
           <form action={async (formData) => {
             "use server";
-            const supabaseAdmin = getSupabaseAdmin();
+            const db = await requireD1();
+            const now = new Date().toISOString();
+            const amount = parseInt(formData.get('amount') as string, 10) || 0;
+            const manualOrderId = `manual_${Date.now()}`;
 
-            const manualOrder = {
-              user_id: null,
-              user_email: formData.get('email') as string,
-              user_phone: formData.get('phone') as string,
-              razorpay_order_id: `manual_${Date.now()}`,
-              amount: parseInt(formData.get('amount') as string, 10),
-              status: 'Accepted',
-              shipping_address: {
-                name: formData.get('name'),
-                line1: formData.get('line1'),
-                city: formData.get('city'),
-                state: formData.get('state'),
-                zip: formData.get('zip'),
-                tracking_number: null
-              },
-              items: [{
-                product: { id: "manual_item", title: formData.get('productTitle'), price: parseInt(formData.get('amount') as string, 10), images: ["/brand/logo-black.png"] },
-                quantity: parseInt(formData.get('quantity') as string, 10) || 1
-              }]
+            const shippingAddress = {
+              name: formData.get('name'),
+              line1: formData.get('line1'),
+              city: formData.get('city'),
+              state: formData.get('state'),
+              zip: formData.get('zip'),
+              tracking_number: null
             };
+            const items = [{
+              product: { id: "manual_item", title: formData.get('productTitle'), price: amount, images: ["/brand/logo-black.png"] },
+              quantity: parseInt(formData.get('quantity') as string, 10) || 1
+            }];
 
-            const { error: insertError } = await supabaseAdmin.from('orders').insert({ ...manualOrder });
-            if (insertError) {
-              throw new Error(insertError.message);
-            }
+            await db
+              .prepare(
+                `INSERT INTO orders (id, user_id, user_email, user_phone, razorpay_order_id, amount, status, shipping_address, items, created_at)
+                 VALUES (?, NULL, ?, ?, ?, ?, 'Accepted', ?, ?, ?)`
+              )
+              .bind(
+                generateId('ord_'),
+                formData.get('email') as string,
+                formData.get('phone') as string,
+                manualOrderId,
+                amount,
+                JSON.stringify(shippingAddress),
+                JSON.stringify(items),
+                now
+              )
+              .run();
+
             revalidatePath('/admin/orders');
           }} style={{ marginTop: '24px' }}>
             <div className="admin-form-grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
@@ -138,18 +180,15 @@ export default async function OrdersAdminPage() {
                   {!usingRazorpayFallback && (
                     <form action={async (formData) => {
                       "use server";
-                      const supabaseServer = getSupabaseAdmin();
+                      const db = await requireD1();
                       const newStatus = formData.get('status') as string;
                       const trackingNumber = formData.get('trackingNumber') as string;
                       const updatedShipping = { ...order.shipping_address, tracking_number: trackingNumber || null };
-                      const { error: updateErr } = await supabaseServer.from('orders').update({
-                        status: newStatus,
-                        shipping_address: updatedShipping
-                      }).eq('id', order.id);
 
-                      if (updateErr) {
-                        throw new Error(updateErr.message);
-                      }
+                      await db
+                        .prepare('UPDATE orders SET status = ?, shipping_address = ? WHERE id = ?')
+                        .bind(newStatus, JSON.stringify(updatedShipping), order.id)
+                        .run();
 
                       const wasShipped = order.status === 'Shipped';
                       const oldTracking = order.shipping_address?.tracking_number;

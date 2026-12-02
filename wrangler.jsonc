@@ -12,6 +12,13 @@
     "NEXT_PUBLIC_SITE_URL": "https://www.arundhatidesheth.com",
     "RAZORPAY_KEY_ID": "rzp_live_TZsLPEwTIDr63P"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "arundhati-store-db",
+      "database_id": "8eeb95a6-9773-4708-8337-5f42ce1ed5b9"
+    }
+  ],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

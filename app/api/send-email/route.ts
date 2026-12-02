@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { sendContactNotification, sendContactThankYou } from '@/lib/email';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1, generateId } from '@/lib/d1';
 import { validateInquiry, checkRateLimit, isDuplicateInquiry, generateChallengeToken, verifyChallengeAnswer } from '@/lib/anti-spam';
 
 export async function GET() {
@@ -71,18 +71,28 @@ export async function POST(req: Request) {
             return NextResponse.json({ success: true, duplicate: true, messageId: 'duplicate-suppressed' });
         }
 
-        // 4. Log to CRM Database
-        const supabase = getSupabaseAdmin();
-        const { error: dbError } = await supabase.from('contact_inquiries').insert([{
-            name: name.trim(),
-            email: email.trim().toLowerCase(),
-            phone: phone ? phone.trim() : null,
-            subject: subject || 'General Inquiry',
-            message: message.trim()
-        }]);
-
-        if (dbError) {
-            console.error('Failed to log contact inquiry to database:', dbError);
+        // 4. Log to Cloudflare D1 CRM Database
+        try {
+            const d1 = await getD1();
+            if (d1) {
+                await d1
+                    .prepare(
+                        `INSERT INTO contact_inquiries (id, name, email, phone, subject, message, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)`
+                    )
+                    .bind(
+                        generateId('inq_'),
+                        name.trim(),
+                        email.trim().toLowerCase(),
+                        phone ? phone.trim() : null,
+                        subject || 'General Inquiry',
+                        message.trim(),
+                        new Date().toISOString()
+                    )
+                    .run();
+            }
+        } catch (dbError) {
+            console.error('Failed to log contact inquiry to D1:', dbError);
         }
 
         // 5. Notify Admin via Graph API

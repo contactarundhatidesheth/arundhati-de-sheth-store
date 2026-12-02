@@ -10,26 +10,27 @@ async function getGraphConfig() {
     let clientSecret = process.env.AZURE_CLIENT_SECRET || '';
     let emailUser = process.env.EMAIL_USER || '';
 
-    // In edge/serverless runtimes (Cloudflare Workers), load secrets from Supabase config table
+    // In edge/serverless runtimes (Cloudflare Workers), fall back to Cloudflare D1 config table if env vars are missing
     if (!clientSecret || !emailUser) {
         try {
-            const { getSupabaseAdmin } = await import('@/utils/supabase-admin');
-            const supabase = getSupabaseAdmin();
-            const { data } = await supabase
-                .from('page_sections')
-                .select('*')
-                .eq('id', 'azure_graph_config')
-                .maybeSingle();
+            const { getD1 } = await import('@/lib/d1');
+            const d1 = await getD1();
+            if (d1) {
+                const data = await d1
+                    .prepare('SELECT * FROM page_sections WHERE id = ?')
+                    .bind('azure_graph_config')
+                    .first<{ description?: string }>();
 
-            if (data?.description) {
-                const config = JSON.parse(data.description);
-                tenant = config.tenantId || tenant;
-                clientId = config.clientId || clientId;
-                clientSecret = config.clientSecret || clientSecret;
-                emailUser = config.emailUser || config.sender_email || emailUser;
+                if (data?.description) {
+                    const config = JSON.parse(data.description);
+                    tenant = config.tenantId || tenant;
+                    clientId = config.clientId || clientId;
+                    clientSecret = config.clientSecret || clientSecret;
+                    emailUser = config.emailUser || config.sender_email || emailUser;
+                }
             }
         } catch (e) {
-            console.error('Failed to load azure config from DB:', e);
+            console.error('Failed to load azure config from D1:', e);
         }
     }
 

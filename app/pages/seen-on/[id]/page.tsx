@@ -1,16 +1,16 @@
 import React from 'react';
 import Link from 'next/link';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { readDB } from '@/lib/db';
 import MarqueeCarousel from '@/app/components/MarqueeCarousel';
 import { notFound } from 'next/navigation';
 
-export const revalidate = 0; // Ensures fresh data load
+export const revalidate = 0;
 
 export default async function DynamicSeenOnPage({ params }: { params: { id: string } }) {
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase.from('seen_on_features').select('*').eq('id', params.id).single();
+    const db = await readDB();
+    const data = db.seenOnFeatures.find(f => f.id === params.id);
 
-    if (error || !data) {
+    if (!data) {
         return notFound();
     }
 

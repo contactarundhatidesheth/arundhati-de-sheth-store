@@ -1,25 +1,21 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getD1 } from '@/lib/d1';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
-    const supabase = createClient();
-    // Fetch one product just to get a valid ID
-    const { data: prods } = await supabase.from('products').select('*').limit(1);
-    if (!prods || prods.length === 0) return NextResponse.json({ error: 'No products' });
-
-    const p = prods[0];
-
-    // Try to update is_active to see the exact error
-    const { error } = await supabase.from('products').update({ is_active: false }).eq('id', p.id);
-
-    // Revert it immediately if it somehow succeeded
-    if (!error) {
-        await supabase.from('products').update({ is_active: p.is_active }).eq('id', p.id);
+    try {
+        const d1 = await getD1();
+        if (!d1) {
+            return NextResponse.json({ backend: 'd1-unconfigured', success: false });
+        }
+        const row = await d1.prepare('SELECT COUNT(*) as count FROM products').first<{ count: number }>();
+        return NextResponse.json({
+            backend: 'cloudflare-d1',
+            productCount: row?.count ?? 0,
+            success: true
+        });
+    } catch (err: any) {
+        return NextResponse.json({ backend: 'cloudflare-d1', error: err.message, success: false });
     }
-
-    return NextResponse.json({
-        supabaseError: error ? error.message : null,
-        testedProduct: p.id,
-        success: !error
-    });
 }

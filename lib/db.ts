@@ -1,4 +1,4 @@
-import { createClient } from '@/utils/supabase/server';
+import { getD1, mapProductRow, safeJsonParse } from '@/lib/d1';
 import cmsSnapshot from '@/lib/data/cms-snapshot.json';
 
 // Types
@@ -88,7 +88,7 @@ export interface AnalyticsData {
 }
 
 export interface PageSection {
-  id: string; // e.g. "press-hero", "press-quote", "press-media"
+  id: string;
   title: string;
   subtitle?: string;
   description?: string;
@@ -139,38 +139,48 @@ export async function readDB(): Promise<Database> {
   let seenOnFeatures: any[] = snap.seen_on_features || [];
 
   try {
-    const supabase = createClient();
+    const db = await getD1();
+    if (db) {
+      const [
+        resProducts,
+        resCatalogues,
+        resBlogs,
+        resTestimonials,
+        resTimeline,
+        resSections,
+        resYoutube,
+        resSeenOn
+      ] = await db.batch([
+        db.prepare('SELECT * FROM products ORDER BY sequence DESC'),
+        db.prepare('SELECT * FROM catalogues ORDER BY sequence DESC'),
+        db.prepare('SELECT * FROM blogs ORDER BY sequence DESC'),
+        db.prepare('SELECT * FROM testimonials ORDER BY sequence DESC'),
+        db.prepare('SELECT * FROM timeline_events ORDER BY sequence DESC'),
+        db.prepare('SELECT * FROM page_sections'),
+        db.prepare('SELECT * FROM youtube_videos ORDER BY sequence DESC'),
+        db.prepare('SELECT * FROM seen_on_features ORDER BY sequence DESC')
+      ]);
 
-    const [
-      resProducts,
-      resCatalogues,
-      resBlogs,
-      resTestimonials,
-      resTimeline,
-      resSections,
-      resYoutube,
-      resSeenOn
-    ] = await Promise.all([
-      supabase.from('products').select('*').order('sequence', { ascending: false }),
-      supabase.from('catalogues').select('*').order('sequence', { ascending: false }),
-      supabase.from('blogs').select('*').order('sequence', { ascending: false }),
-      supabase.from('testimonials').select('*').order('sequence', { ascending: false }),
-      supabase.from('timeline_events').select('*').order('sequence', { ascending: false }),
-      supabase.from('page_sections').select('*'),
-      supabase.from('youtube_videos').select('*').order('sequence', { ascending: false }),
-      supabase.from('seen_on_features').select('*').order('sequence', { ascending: false })
-    ]);
-
-    if (!resProducts.error && Array.isArray(resProducts.data) && resProducts.data.length > 0) products = resProducts.data;
-    if (!resCatalogues.error && Array.isArray(resCatalogues.data)) catalogues = resCatalogues.data;
-    if (!resBlogs.error && Array.isArray(resBlogs.data)) blogs = resBlogs.data;
-    if (!resTestimonials.error && Array.isArray(resTestimonials.data)) testimonials = resTestimonials.data;
-    if (!resTimeline.error && Array.isArray(resTimeline.data)) timelineEvents = resTimeline.data;
-    if (!resSections.error && Array.isArray(resSections.data) && resSections.data.length > 0) pageSections = resSections.data;
-    if (!resYoutube.error && Array.isArray(resYoutube.data)) youtubeVideos = resYoutube.data;
-    if (!resSeenOn.error && Array.isArray(resSeenOn.data)) seenOnFeatures = resSeenOn.data;
+      if (Array.isArray(resProducts.results) && resProducts.results.length > 0) {
+        products = resProducts.results.map(mapProductRow);
+      }
+      if (Array.isArray(resCatalogues.results)) {
+        catalogues = resCatalogues.results.map((c: any) => ({ ...c, featured: Boolean(c.featured) }));
+      }
+      if (Array.isArray(resBlogs.results)) blogs = resBlogs.results;
+      if (Array.isArray(resTestimonials.results)) testimonials = resTestimonials.results;
+      if (Array.isArray(resTimeline.results)) {
+        timelineEvents = resTimeline.results.map((t: any) => ({
+          ...t,
+          images: safeJsonParse<string[]>(t.images, [])
+        }));
+      }
+      if (Array.isArray(resSections.results) && resSections.results.length > 0) pageSections = resSections.results;
+      if (Array.isArray(resYoutube.results)) youtubeVideos = resYoutube.results;
+      if (Array.isArray(resSeenOn.results)) seenOnFeatures = resSeenOn.results;
+    }
   } catch (err) {
-    console.warn('Supabase readDB failed, serving bundled CMS snapshot fallback:', err);
+    console.warn('Cloudflare D1 readDB failed, serving bundled CMS snapshot fallback:', err);
   }
 
   return {
@@ -185,8 +195,8 @@ export async function readDB(): Promise<Database> {
         ...p,
         handle: (p.handle || '').trim(),
         compareAtPrice: p.compare_at_price,
-        isNew: p.is_new,
-        isBespoke: p.is_bespoke,
+        isNew: Boolean(p.is_new),
+        isBespoke: Boolean(p.is_bespoke),
         isPriceOnRequest: Boolean(p.is_price_on_request),
         inStock,
         stock,
@@ -211,7 +221,7 @@ export async function readDB(): Promise<Database> {
         try {
           const parsed = JSON.parse(image);
           if (Array.isArray(parsed)) image = parsed[0] || '';
-        } catch (e) { }
+        } catch { }
       }
       if (image.includes(',')) {
         image = image.split(',')[0].trim();

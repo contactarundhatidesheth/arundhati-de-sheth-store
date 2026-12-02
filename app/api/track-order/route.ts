@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getD1, mapOrderRow } from '@/lib/d1';
 
 export async function POST(req: Request) {
     try {
@@ -9,18 +9,26 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Docket ID and Identifier are required' }, { status: 400 });
         }
 
-        const supabase = createClient();
+        const d1 = await getD1();
+        if (!d1) {
+            return NextResponse.json({ error: 'Order tracking database unavailable' }, { status: 503 });
+        }
 
-        // Check if the docketId matches the shipping_address JSON tracking_number, or fallback to razorpay order id just in case
-        const { data: order, error } = await supabase
-            .from('orders')
-            .select('*')
-            .or(`shipping_address->>tracking_number.eq.${docketId},razorpay_order_id.eq.${docketId}`)
-            .maybeSingle();
+        const rawOrder = await d1
+            .prepare(
+                `SELECT * FROM orders
+                 WHERE razorpay_order_id = ?
+                    OR json_extract(shipping_address, '$.tracking_number') = ?
+                 LIMIT 1`
+            )
+            .bind(docketId, docketId)
+            .first();
 
-        if (error || !order) {
+        if (!rawOrder) {
             return NextResponse.json({ error: 'Order not found' }, { status: 404 });
         }
+
+        const order = mapOrderRow(rawOrder);
 
         // Verify ownership of the order via email/phone match
         const cleanIdentifier = emailOrPhone.trim().toLowerCase();
@@ -46,7 +54,6 @@ export async function POST(req: Request) {
             }
         }
 
-        // Scrub out sensitive IDs
         const safeOrder = {
             razorpay_order_id: order.razorpay_order_id,
             razorpay_payment_id: order.razorpay_payment_id,

@@ -1,26 +1,17 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { getSupabaseAdmin } from "@/utils/supabase-admin";
+import { getD1 } from "@/lib/d1";
 
-/**
- * POST /api/sync-seen-on
- * Revalidates all Seen-On related pages and optionally
- * returns the latest seen_on_features data from Supabase.
- * Can be called from external tools or scripts to bust cache.
- */
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
     try {
-        const supabase = getSupabaseAdmin();
-        const { data, error } = await supabase
-            .from("seen_on_features")
-            .select("id, title, sequence")
-            .order("sequence", { ascending: true });
+        const d1 = await getD1();
+        const res = d1
+            ? await d1.prepare("SELECT id, title, sequence FROM seen_on_features ORDER BY sequence ASC").all()
+            : { results: [] };
+        const data = res.results || [];
 
-        if (error) {
-            return NextResponse.json({ error: error.message }, { status: 500 });
-        }
-
-        // Revalidate all Seen-On surfaces
         revalidatePath("/pages/whats-new");
         revalidatePath("/pages/seen-on/[id]");
         revalidatePath("/admin/blogs");
@@ -28,7 +19,7 @@ export async function GET() {
 
         return NextResponse.json({
             success: true,
-            message: `Synced ${data?.length ?? 0} Seen-On features`,
+            message: `Synced ${data.length} Seen-On features`,
             features: data
         });
     } catch (err: any) {

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1, generateId } from '@/lib/d1';
 import { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } from '@/lib/config/razorpay';
 
 export async function POST(req: Request) {
@@ -29,7 +29,7 @@ export async function POST(req: Request) {
       shippingAddress?.zip || shippingAddress?.postal_code || ''
     ].filter(Boolean).join(', ').slice(0, 240);
 
-    // Create an order via Razorpay API with full fallback notes so checkout succeeds even if Supabase pauses
+    // Create an order via Razorpay API with full fallback notes
     const response = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
       headers: {
@@ -58,33 +58,44 @@ export async function POST(req: Request) {
       throw new Error(data.error?.description || 'Razorpay Order Creation Failed');
     }
 
-    // Attempt to log pending order in Supabase; do not block Razorpay checkout if DB is temporarily unavailable
+    // Log pending order in Cloudflare D1 (keep Razorpay notes fallback if D1 isn't bound yet)
     try {
-      const supabase = getSupabaseAdmin();
-      const { error: dbError } = await supabase.from('orders').insert({
-        user_id: null,
-        user_email: guestEmail,
-        user_phone: guestPhone,
-        razorpay_order_id: data.id,
-        amount: amount,
-        status: 'Pending',
-        shipping_address: {
+      const d1 = await getD1();
+      if (d1) {
+        const now = new Date().toISOString();
+        const orderId = generateId('ord_');
+        const shippingPayload = {
           ...shippingAddress,
           name: guestName,
           tracking_number: null,
           coupon_applied: couponCode || null,
           discount_amount: discountAmount || 0
-        },
-        items: cartItems
-      });
+        };
 
-      if (dbError) {
-        console.warn('Supabase order insert warning (Razorpay notes hold full fallback):', dbError.message);
-      } else {
-        await supabase.from('abandoned_carts').update({ status: 'recovered', updated_at: new Date().toISOString() }).eq('email', guestEmail).then(() => {}, () => {});
+        await d1
+          .prepare(
+            `INSERT INTO orders (id, user_id, user_email, user_phone, razorpay_order_id, amount, status, shipping_address, items, created_at)
+             VALUES (?, NULL, ?, ?, ?, ?, 'Pending', ?, ?, ?)`
+          )
+          .bind(
+            orderId,
+            guestEmail,
+            guestPhone,
+            data.id,
+            Math.round(Number(amount) || 0),
+            JSON.stringify(shippingPayload),
+            JSON.stringify(cartItems || []),
+            now
+          )
+          .run();
+
+        await d1
+          .prepare('UPDATE abandoned_carts SET status = ?, updated_at = ? WHERE email = ?')
+          .bind('recovered', now, guestEmail)
+          .run();
       }
     } catch (e) {
-      console.warn('Supabase checkout logging fallback triggered:', e);
+      console.warn('D1 checkout logging fallback triggered:', e);
     }
 
     return NextResponse.json({ orderId: data.id, keyId: RAZORPAY_KEY_ID });

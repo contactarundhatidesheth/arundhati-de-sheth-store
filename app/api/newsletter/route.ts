@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1, generateId } from '@/lib/d1';
 import { sendNewsletterWelcome } from '@/lib/email';
 import { checkRateLimit } from '@/lib/anti-spam';
 
@@ -57,18 +57,24 @@ export async function POST(req: Request) {
             return NextResponse.json({ success: true, message: 'Successfully subscribed to the newsletter!' });
         }
 
-        const supabase = getSupabaseAdmin();
+        try {
+            const d1 = await getD1();
+            if (d1) {
+                const existing = await d1
+                    .prepare('SELECT id FROM newsletter_subscribers WHERE email = ?')
+                    .bind(trimmedEmail)
+                    .first();
 
-        // Insert email into newsletter_subscribers securely (best-effort if DB is paused/402)
-        const { error: dbError } = await supabase.from('newsletter_subscribers').insert({
-            email: trimmedEmail,
-            created_at: new Date().toISOString()
-        });
+                if (existing) {
+                    return NextResponse.json({ error: 'You are already subscribed!' }, { status: 400 });
+                }
 
-        if (dbError) {
-            if (dbError.code === '23505') {
-                return NextResponse.json({ error: 'You are already subscribed!' }, { status: 400 });
+                await d1
+                    .prepare('INSERT INTO newsletter_subscribers (id, email, created_at) VALUES (?, ?, ?)')
+                    .bind(generateId('nl_'), trimmedEmail, new Date().toISOString())
+                    .run();
             }
+        } catch (dbError) {
             console.error('Newsletter Database Error (continuing with welcome email):', dbError);
         }
 

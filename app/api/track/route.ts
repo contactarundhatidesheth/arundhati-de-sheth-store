@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getD1, generateId } from '@/lib/d1';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,16 +16,15 @@ export async function POST(req: Request) {
       else if (referrer !== '') source = 'Other Referral';
     }
 
-    const supabase = createClient();
-    const { error } = await supabase.from('analytics_events').insert({
-      event_type: type,
-      product_id: id || null,
-      referrer: referrer || null,
-      source: source
-    });
-
-    if (error) {
-      console.error('Analytics DB Error (non-blocking):', error);
+    const d1 = await getD1();
+    if (d1) {
+      await d1
+        .prepare(
+          `INSERT INTO analytics_events (id, event_type, product_id, referrer, source, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .bind(generateId('evt_'), type, id || null, referrer || null, source, new Date().toISOString())
+        .run();
     }
 
     return NextResponse.json({ success: true });
@@ -34,4 +33,3 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: true });
   }
 }
-

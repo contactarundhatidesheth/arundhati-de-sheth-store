@@ -1,13 +1,13 @@
 import React from 'react';
 import Link from 'next/link';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { readDB } from '@/lib/db';
 import MarqueeCarousel from '@/app/components/MarqueeCarousel';
 
-export const revalidate = 0; // Ensures fresh data load
+export const revalidate = 0;
 
 export default async function PriyankaChopraPage() {
-    const supabase = getSupabaseAdmin();
-    const { data } = await supabase.from('seen_on_features').select('*').ilike('title', '%Priyanka%').single();
+    const db = await readDB();
+    const data = db.seenOnFeatures.find(f => (f.title || '').toLowerCase().includes('priyanka'));
     const images = data?.image1 ? data.image1.split(',').filter(Boolean) : [];
 
     return (
@@ -24,7 +24,7 @@ export default async function PriyankaChopraPage() {
 
             <div style={{ maxWidth: '1000px', margin: '0 auto', width: '100%', padding: '0 24px' }}>
                 <p style={{ fontSize: '1.05rem', fontFamily: 'Figtree, sans-serif', lineHeight: '2.2', color: '#333', marginBottom: '84px', textAlign: 'left', maxWidth: '800px', margin: '0 auto', whiteSpace: 'pre-wrap' }}>
-                    {data?.description || 'Loading...'}
+                    {data?.description || ''}
                 </p>
 
                 <div style={{ textAlign: 'center', width: '100%' }}>

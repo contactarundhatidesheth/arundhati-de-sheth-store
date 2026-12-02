@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET } from '@/lib/config/razorpay';
+import { getD1, mapOrderRow } from '@/lib/d1';
 
 async function fetchRazorpayOrderFallback(razorpayOrderId: string) {
     try {
@@ -63,50 +64,50 @@ export async function POST(req: Request) {
             let shouldSendEmails = false;
 
             try {
-                const { getSupabaseAdmin } = await import('@/utils/supabase-admin');
-                const supabase = getSupabaseAdmin();
+                const d1 = await getD1();
+                if (d1) {
+                    const existingOrder = await d1
+                        .prepare('SELECT * FROM orders WHERE razorpay_order_id = ?')
+                        .bind(orderId)
+                        .first();
 
-                const { data: existingOrder } = await supabase
-                    .from('orders')
-                    .select('status')
-                    .eq('razorpay_order_id', orderId)
-                    .maybeSingle();
+                    if (existingOrder?.status !== 'Paid') {
+                        if (existingOrder) {
+                            await d1
+                                .prepare("UPDATE orders SET razorpay_payment_id = ?, status = 'Paid' WHERE razorpay_order_id = ? AND status != 'Paid'")
+                                .bind(paymentId, orderId)
+                                .run();
 
-                if (existingOrder?.status !== 'Paid') {
-                    const { data: transitionedOrders, error } = await supabase
-                        .from('orders')
-                        .update({
-                            razorpay_payment_id: paymentId,
-                            status: 'Paid'
-                        })
-                        .eq('razorpay_order_id', orderId)
-                        .neq('status', 'Paid')
-                        .select('*');
-
-                    if (!error && transitionedOrders?.[0]) {
-                        const row = transitionedOrders[0];
-                        shouldSendEmails = true;
-                        orderDetails = {
-                            orderId: row.id,
-                            razorpayOrderId: orderId,
-                            razorpayPaymentId: paymentId,
-                            customerEmail: row.user_email,
-                            customerPhone: row.user_phone,
-                            customerName: row.shipping_address?.name || '',
-                            amount: row.amount,
-                            shippingAddress: row.shipping_address,
-                            items: row.items
-                        };
-                    } else if (error || !existingOrder) {
-                        const fallback = await fetchRazorpayOrderFallback(orderId);
-                        if (fallback && fallback.customerEmail) {
+                            const mapped = mapOrderRow(existingOrder);
                             shouldSendEmails = true;
-                            orderDetails = { ...fallback, razorpayPaymentId: paymentId };
+                            orderDetails = {
+                                orderId: mapped.id,
+                                razorpayOrderId: orderId,
+                                razorpayPaymentId: paymentId,
+                                customerEmail: mapped.user_email,
+                                customerPhone: mapped.user_phone,
+                                customerName: mapped.shipping_address?.name || '',
+                                amount: mapped.amount,
+                                shippingAddress: mapped.shipping_address,
+                                items: mapped.items
+                            };
+                        } else {
+                            const fallback = await fetchRazorpayOrderFallback(orderId);
+                            if (fallback && fallback.customerEmail) {
+                                shouldSendEmails = true;
+                                orderDetails = { ...fallback, razorpayPaymentId: paymentId };
+                            }
                         }
+                    }
+                } else {
+                    const fallback = await fetchRazorpayOrderFallback(orderId);
+                    if (fallback && fallback.customerEmail) {
+                        shouldSendEmails = true;
+                        orderDetails = { ...fallback, razorpayPaymentId: paymentId };
                     }
                 }
             } catch (dbErr) {
-                console.warn('Webhook Supabase error, falling back to Razorpay notes:', dbErr);
+                console.warn('Webhook D1 error, falling back to Razorpay notes:', dbErr);
                 const fallback = await fetchRazorpayOrderFallback(orderId);
                 if (fallback && fallback.customerEmail) {
                     shouldSendEmails = true;

@@ -1,5 +1,5 @@
 import { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } from '@/lib/config/razorpay';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1 } from '@/lib/d1';
 
 export interface AdminOrderRecord {
   id: string;
@@ -10,7 +10,7 @@ export interface AdminOrderRecord {
   razorpay_payment_id?: string | null;
   amount: number;
   status: string;
-  source?: 'supabase' | 'razorpay';
+  source?: 'd1' | 'razorpay';
   shipping_address: {
     name?: string;
     line1?: string;
@@ -32,19 +32,15 @@ export interface AdminOrderRecord {
   }>;
 }
 
-export async function isSupabaseQuotaRestricted(): Promise<{ restricted: boolean; reason?: string }> {
+export async function isDatabaseBound(): Promise<{ connected: boolean; reason?: string }> {
   try {
-    const supabase = getSupabaseAdmin();
-    const { error } = await supabase.from('products').select('id').limit(1);
-    if (!error) return { restricted: false };
-    const msg = error.message || '';
-    const restricted =
-      msg.includes('exceed_cached_egress_quota') ||
-      msg.includes('restricted') ||
-      msg.includes('402');
-    return { restricted: true, reason: msg };
+    const db = await getD1();
+    if (!db) {
+      return { connected: false, reason: 'Cloudflare D1 binding (DB) not configured yet.' };
+    }
+    return { connected: true };
   } catch (err: any) {
-    return { restricted: true, reason: err?.message || 'Supabase unreachable' };
+    return { connected: false, reason: err?.message || 'Cloudflare D1 unavailable' };
   }
 }
 
@@ -115,7 +111,11 @@ export async function fetchRazorpayOrders(limit = 50): Promise<AdminOrderRecord[
           {
             product: {
               id: 'razorpay_item',
-              title: ro.receipt ? `Razorpay Order (${ro.receipt})` : 'Online Jewellery Order',
+              title: typeof notes.items === 'string' && notes.items.trim()
+                ? notes.items
+                : ro.receipt
+                  ? `Razorpay Order (${ro.receipt})`
+                  : 'Online Jewellery Order',
               price: Math.round((ro.amount || 0) / 100),
             },
             quantity: 1,
@@ -142,7 +142,7 @@ export async function fetchRazorpayOrders(limit = 50): Promise<AdminOrderRecord[
         source: 'razorpay',
         shipping_address: {
           name: notes.customer_name || payment?.notes?.customer_name || 'Razorpay Customer',
-          line1: parsedAddress.line1 || 'See Razorpay / Confirmation Email for shipping details',
+          line1: parsedAddress.line1 || (typeof notes.address === 'string' && notes.address ? notes.address : 'See Razorpay / Confirmation Email for shipping details'),
           line2: parsedAddress.line2 || '',
           city: parsedAddress.city || '',
           state: parsedAddress.state || '',

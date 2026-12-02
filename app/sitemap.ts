@@ -1,5 +1,5 @@
 import { MetadataRoute } from 'next';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { readDB } from '@/lib/db';
 import { PRODUCTS } from '@/lib/data/products';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -29,15 +29,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: route === '' ? 1.0 : 0.8,
   }));
 
-  let products = PRODUCTS;
+  let products: Array<{ handle: string }> = PRODUCTS;
   try {
-    const supabase = getSupabaseAdmin();
-    const { data } = await supabase.from('products').select('*');
-    if (data && data.length > 0) {
-      products = data.filter((p: any) => !(p.tags || []).includes('_HIDDEN'));
+    const db = await readDB();
+    if (db.products && db.products.length > 0) {
+      products = db.products.filter((p) => p.isActive !== false);
     }
   } catch (err) {
-    console.error('Sitemap Supabase error:', err);
+    console.error('Sitemap readDB error:', err);
   }
 
   const productRoutes: MetadataRoute.Sitemap = products.map((p) => ({

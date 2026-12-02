@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1 } from '@/lib/d1';
 import cmsSnapshot from '@/lib/data/cms-snapshot.json';
 
 export const dynamic = 'force-dynamic';
@@ -16,16 +16,10 @@ export async function POST(req: Request) {
 
     let section: any = null;
     try {
-      const supabase = getSupabaseAdmin();
-      const { data, error } = await supabase
-        .from('page_sections')
-        .select('*')
-        .eq('id', couponId)
-        .maybeSingle();
-
-      if (!error && data) {
-        section = data;
-      } else if (error) {
+      const d1 = await getD1();
+      if (d1) {
+        section = await d1.prepare('SELECT * FROM page_sections WHERE id = ?').bind(couponId).first();
+      } else {
         section = ((cmsSnapshot as any).page_sections || []).find((s: any) => s.id === couponId) || null;
       }
     } catch {

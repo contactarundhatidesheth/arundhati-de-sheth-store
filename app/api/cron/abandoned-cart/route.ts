@@ -1,29 +1,25 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getD1, safeJsonParse } from '@/lib/d1';
 import { sendAbandonedCartEmail } from '@/lib/email';
 
-// Required for Vercel Cron
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: Request) {
+export async function GET() {
     try {
-        const supabase = createClient();
-
-        // Calculate timestamp for 2 hours ago
-        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-
-        // Fetch all pending carts older than 2 hours
-        const { data: abandonedCarts, error } = await supabase
-            .from('abandoned_carts')
-            .select('*')
-            .eq('status', 'pending')
-            .lt('updated_at', twoHoursAgo);
-
-        if (error) {
-            throw error;
+        const d1 = await getD1();
+        if (!d1) {
+            return NextResponse.json({ success: true, message: 'Database not bound' });
         }
 
-        if (!abandonedCarts || abandonedCarts.length === 0) {
+        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+
+        const res = await d1
+            .prepare("SELECT * FROM abandoned_carts WHERE status = 'pending' AND updated_at < ?")
+            .bind(twoHoursAgo)
+            .all();
+
+        const abandonedCarts = res.results || [];
+        if (abandonedCarts.length === 0) {
             return NextResponse.json({ success: true, message: 'No abandoned carts to process' });
         }
 
@@ -31,14 +27,13 @@ export async function GET(req: Request) {
 
         for (const cart of abandonedCarts) {
             try {
-                // Dispatch Azure logic
-                await sendAbandonedCartEmail(cart.email, cart.cart_state);
+                const cartState = safeJsonParse<any[]>(cart.cart_state, []);
+                await sendAbandonedCartEmail(cart.email, cartState);
 
-                // Flag as emailed to prevent duplicates
-                await supabase
-                    .from('abandoned_carts')
-                    .update({ status: 'emailed' })
-                    .eq('id', cart.id);
+                await d1
+                    .prepare("UPDATE abandoned_carts SET status = 'emailed', updated_at = ? WHERE id = ?")
+                    .bind(new Date().toISOString(), cart.id)
+                    .run();
 
                 notificationResults.push({ id: cart.id, status: 'success' });
             } catch (err: any) {

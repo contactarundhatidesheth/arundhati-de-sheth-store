@@ -1,9 +1,11 @@
 import React from 'react';
 import Link from 'next/link';
 import { readDB } from '@/lib/db';
-import { createClient } from '@/utils/supabase/server';
+import { getD1 } from '@/lib/d1';
 import { getCachedMediaUrl } from '@/lib/images';
 import { fetchRazorpayOrders } from '@/lib/razorpay-orders';
+
+export const dynamic = 'force-dynamic';
 
 export default async function AdminDashboard() {
   const db = await readDB();
@@ -12,13 +14,18 @@ export default async function AdminDashboard() {
   const totalCatalogues = db.catalogues.length;
   const totalBlogs = db.blogs.length;
 
-  const supabase = createClient();
-  const [{ data: rawEvents, error: eventsError }, razorpayOrders] = await Promise.all([
-    supabase.from('analytics_events').select('*'),
-    fetchRazorpayOrders(30),
-  ]);
-  const events = eventsError || !Array.isArray(rawEvents) ? [] : rawEvents;
+  const d1 = await getD1();
+  let rawEvents: any[] = [];
+  if (d1) {
+    try {
+      const res = await d1.prepare('SELECT * FROM analytics_events').all();
+      rawEvents = res.results || [];
+    } catch { }
+  }
+  const razorpayOrders = await fetchRazorpayOrders(30);
+  const events = Array.isArray(rawEvents) ? rawEvents : [];
   const paidOrders = razorpayOrders.filter(o => o.status === 'Paid');
+  const eventsError = !d1;
 
   const analytics = {
     visitors: events.filter(e => e.event_type === 'page_view').length,
@@ -93,8 +100,8 @@ export default async function AdminDashboard() {
     <div>
       <div className="admin-page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
         <h1 style={{ fontSize: '2rem', fontFamily: 'var(--font-serif)', color: '#111', margin: 0 }}>Command Center</h1>
-        <span style={{ fontSize: '0.85rem', color: eventsError ? '#92400e' : '#666', background: eventsError ? '#fef3c7' : '#eaeaea', padding: '6px 12px', borderRadius: '4px' }}>
-          {eventsError ? 'Snapshot + Razorpay Live Active' : 'Real-time Analytics Active'}
+        <span style={{ fontSize: '0.85rem', color: d1 ? '#166534' : '#92400e', background: d1 ? '#dcfce7' : '#fef3c7', padding: '6px 12px', borderRadius: '4px' }}>
+          {d1 ? 'Cloudflare D1 + Analytics Active' : 'Snapshot + Razorpay Live Active'}
         </span>
       </div>
 

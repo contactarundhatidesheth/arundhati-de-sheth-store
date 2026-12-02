@@ -1,5 +1,4 @@
 import React from 'react';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
 import { readDB } from '@/lib/db';
 import { deleteCoupon, toggleCouponStatus } from '@/app/admin/actions';
 import { CouponCreationForm } from './CouponCreationForm';
@@ -19,29 +18,11 @@ interface CouponItem {
 }
 
 export default async function AdminCouponsPage() {
-  const supabase = getSupabaseAdmin();
-  const [
-    { data: liveSections, error: sectionsError },
-    { data: liveProducts, error: productsError }
-  ] = await Promise.all([
-    supabase.from('page_sections').select('*').like('id', 'coupon_%'),
-    supabase.from('products').select('id, title, price').order('title', { ascending: true })
-  ]);
-
-  let sections = liveSections;
-  let products = liveProducts;
-
-  if (sectionsError || !Array.isArray(sections) || productsError || !Array.isArray(products)) {
-    const db = await readDB();
-    if (sectionsError || !Array.isArray(sections)) {
-      sections = (db.pageSections || []).filter((s: any) => typeof s.id === 'string' && s.id.startsWith('coupon_'));
-    }
-    if (productsError || !Array.isArray(products)) {
-      products = [...(db.products || [])]
-        .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
-        .map(p => ({ id: p.id, title: p.title, price: p.price }));
-    }
-  }
+  const db = await readDB();
+  const sections = (db.pageSections || []).filter((s: any) => typeof s.id === 'string' && s.id.startsWith('coupon_'));
+  const products = [...(db.products || [])]
+    .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+    .map(p => ({ id: p.id, title: p.title, price: p.price }));
 
   const productMap = new Map<string, string>();
   (products || []).forEach((p: any) => {

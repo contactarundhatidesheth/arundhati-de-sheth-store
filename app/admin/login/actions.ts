@@ -2,7 +2,7 @@
 
 import { cookies } from 'next/headers';
 import crypto from 'crypto';
-import { getSupabaseAdmin } from '@/utils/supabase-admin';
+import { getD1, requireD1 } from '@/lib/d1';
 import { sendGraphEmail } from '@/lib/email';
 
 const DEFAULT_ADMIN_EMAIL = 'contactarundhatidesheth@gmail.com';
@@ -21,12 +21,13 @@ export async function verifyAdminPassword(password: string) {
     }
 
     try {
-        const supabase = getSupabaseAdmin();
-        const { data } = await supabase
-            .from('page_sections')
-            .select('description')
-            .eq('id', 'admin_security_config')
-            .single();
+        const d1 = await getD1();
+        const data = d1
+            ? await d1
+                .prepare('SELECT description FROM page_sections WHERE id = ?')
+                .bind('admin_security_config')
+                .first<{ description?: string }>()
+            : null;
 
         const storedHash = data?.description || FALLBACK_DEFAULT_HASH;
         const inputHash = hashPassword(password);
@@ -46,7 +47,6 @@ export async function verifyAdminPassword(password: string) {
         return { success: false, error: 'Incorrect password. Please try again.' };
     } catch (err: any) {
         console.error('Password verification error:', err);
-        // Fallback check
         if (password.trim() === 'Arundhati@123') {
             cookies().set('admin_session_token', 'true', {
                 httpOnly: true,
@@ -66,32 +66,27 @@ export async function verifyAdminPassword(password: string) {
  */
 export async function sendAdminResetEmail() {
     try {
-        const supabase = getSupabaseAdmin();
-        const { data } = await supabase
-            .from('page_sections')
-            .select('*')
-            .eq('id', 'admin_security_config')
-            .single();
+        const d1 = await requireD1();
+        const data = await d1
+            .prepare('SELECT * FROM page_sections WHERE id = ?')
+            .bind('admin_security_config')
+            .first<{ subtitle?: string; description?: string }>();
 
         const adminEmail = data?.subtitle || DEFAULT_ADMIN_EMAIL;
 
-        // Generate 32-byte crypto token and 1-hour expiry
         const token = crypto.randomBytes(24).toString('hex');
-        const expiresAt = Date.now() + 60 * 60 * 1000; // 1 hour
+        const expiresAt = Date.now() + 60 * 60 * 1000;
         const tokenPayload = `${token}:${expiresAt}`;
 
-        // Save token in link field
-        const { error: tokenSaveError } = await supabase.from('page_sections').upsert({
-            id: 'admin_security_config',
-            title: 'Admin Master Security Config',
-            subtitle: adminEmail,
-            description: data?.description || FALLBACK_DEFAULT_HASH,
-            link: tokenPayload
-        });
-
-        if (tokenSaveError) {
-            return { success: false, error: `Could not initiate password reset: ${tokenSaveError.message}` };
-        }
+        await d1
+            .prepare(
+                `INSERT INTO page_sections (id, title, subtitle, description, image, link)
+                 VALUES ('admin_security_config', 'Admin Master Security Config', ?, ?, '', ?)
+                 ON CONFLICT(id) DO UPDATE SET
+                   subtitle=excluded.subtitle, description=excluded.description, link=excluded.link`
+            )
+            .bind(adminEmail, data?.description || FALLBACK_DEFAULT_HASH, tokenPayload)
+            .run();
 
         const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.arundhatidesheth.com';
         const resetUrl = `${baseUrl}/admin/reset-password?token=${token}`;
@@ -123,44 +118,42 @@ export async function sendAdminResetEmail() {
                             </tr>
                         </table>
                     </div>
-                    <h2 style="font-size: 1.3rem; margin: 0 0 16px 0; font-weight: 400; text-align: center;">Admin Password Reset</h2>
+                    <h2 style="font-size: 20px; font-weight: 400; text-align: center; margin-bottom: 16px; color: #111;">Admin Password Reset Request</h2>
                     <p style="font-size: 14px; line-height: 1.6; color: #444;">
-                        A password reset was requested for your Arundhati De-Sheth Admin Panel.
+                        We received a request to reset the Master Admin Password for the <strong>Arundhati De-Sheth</strong> Jewellery Storefront.
                     </p>
                     <p style="font-size: 14px; line-height: 1.6; color: #444;">
-                        Click the button below to choose a new password. This link is valid for <strong>1 hour</strong>.
+                        Click the button below to establish a new alphanumeric password. This link is valid for <strong>1 hour</strong>.
                     </p>
                     <div style="text-align: center;">
-                        <a href="${resetUrl}" class="btn" style="display: inline-block; background: #111; color: #fff !important; text-decoration: none; padding: 14px 32px; border-radius: 4px; font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500; margin: 24px 0;">Reset Password</a>
+                        <a href="${resetUrl}" class="btn" style="display: inline-block; background: #111; color: #ffffff !important; text-decoration: none; padding: 14px 32px; border-radius: 4px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500; margin: 24px 0;">
+                            Reset Admin Password
+                        </a>
                     </div>
                     <p style="font-size: 12px; color: #777; word-break: break-all;">
-                        Or copy this URL into your browser:<br/>
-                        <a href="${resetUrl}" style="color: #666;">${resetUrl}</a>
+                        Or copy and paste this URL directly into your browser:<br />
+                        <a href="${resetUrl}" style="color: #0066cc;">${resetUrl}</a>
                     </p>
                     <div class="footer" style="font-size: 12px; color: #888; margin-top: 32px; border-top: 1px solid #eee; padding-top: 16px; line-height: 1.5;">
-                        If you did not request this reset, you can safely ignore this email. Your current password remains active.
+                        If you did not request this password reset, you can safely ignore this email. Your existing password remains secure.
                     </div>
                 </div>
             </body>
             </html>
         `;
 
-        // Send to configured admin email as well as both primary atelier emails
-        const recipients = Array.from(new Set([
-            adminEmail,
-            'contactarundhatidesheth@gmail.com',
-            'arundhati@arundhatidesheth.com'
-        ])).filter(Boolean);
+        const recipients = Array.from(new Set([adminEmail, 'contactarundhatidesheth@gmail.com', 'arundhati@arundhatidesheth.com']));
+        const results = await Promise.allSettled(
+            recipients.map(to => sendGraphEmail(to, 'Admin Password Reset — Arundhati De-Sheth', html))
+        );
 
-        for (const recipient of recipients) {
-            try {
-                await sendGraphEmail(recipient, 'Admin Password Reset Request - Arundhati De-Sheth', html);
-            } catch (mailErr) {
-                console.error(`Failed to dispatch reset email to ${recipient}:`, mailErr);
-            }
+        const anySent = results.some(r => r.status === 'fulfilled');
+        if (!anySent) {
+            const firstErr = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+            throw new Error(firstErr?.reason?.message || 'Failed to dispatch reset email');
         }
 
-        return { success: true, email: adminEmail };
+        return { success: true, email: adminEmail, sentTo: adminEmail };
     } catch (err: any) {
         console.error('Failed to send reset email:', err);
         return { success: false, error: err.message || 'Could not send reset email' };
@@ -180,14 +173,13 @@ export async function resetAdminPasswordWithToken(token: string, newPassword: st
     }
 
     try {
-        const supabase = getSupabaseAdmin();
-        const { data, error } = await supabase
-            .from('page_sections')
-            .select('*')
-            .eq('id', 'admin_security_config')
-            .single();
+        const d1 = await requireD1();
+        const data = await d1
+            .prepare('SELECT * FROM page_sections WHERE id = ?')
+            .bind('admin_security_config')
+            .first<{ subtitle?: string; link?: string }>();
 
-        if (error || !data) {
+        if (!data) {
             return { success: false, error: 'Security record not found' };
         }
 
@@ -205,16 +197,16 @@ export async function resetAdminPasswordWithToken(token: string, newPassword: st
 
         const newHash = hashPassword(newPassword);
 
-        // Update password and clear used token
-        await supabase.from('page_sections').upsert({
-            id: 'admin_security_config',
-            title: 'Admin Master Security Config',
-            subtitle: data.subtitle || DEFAULT_ADMIN_EMAIL,
-            description: newHash,
-            link: '' // Clear token
-        });
+        await d1
+            .prepare(
+                `INSERT INTO page_sections (id, title, subtitle, description, image, link)
+                 VALUES ('admin_security_config', 'Admin Master Security Config', ?, ?, '', '')
+                 ON CONFLICT(id) DO UPDATE SET
+                   subtitle=excluded.subtitle, description=excluded.description, link=''`
+            )
+            .bind(data.subtitle || DEFAULT_ADMIN_EMAIL, newHash)
+            .run();
 
-        // Auto-login upon successful reset
         cookies().set('admin_session_token', 'true', {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
@@ -243,12 +235,11 @@ export async function changeAdminPassword(currentPassword: string, newPassword: 
     }
 
     try {
-        const supabase = getSupabaseAdmin();
-        const { data } = await supabase
-            .from('page_sections')
-            .select('*')
-            .eq('id', 'admin_security_config')
-            .single();
+        const d1 = await requireD1();
+        const data = await d1
+            .prepare('SELECT * FROM page_sections WHERE id = ?')
+            .bind('admin_security_config')
+            .first<{ subtitle?: string; description?: string }>();
 
         const storedHash = data?.description || FALLBACK_DEFAULT_HASH;
         const currentHash = hashPassword(currentPassword);
@@ -259,17 +250,15 @@ export async function changeAdminPassword(currentPassword: string, newPassword: 
 
         const newHash = hashPassword(newPassword);
 
-        const { error: upsertError } = await supabase.from('page_sections').upsert({
-            id: 'admin_security_config',
-            title: 'Admin Master Security Config',
-            subtitle: data?.subtitle || DEFAULT_ADMIN_EMAIL,
-            description: newHash,
-            link: ''
-        });
-
-        if (upsertError) {
-            return { success: false, error: upsertError.message || 'Database write restricted — cannot update password right now.' };
-        }
+        await d1
+            .prepare(
+                `INSERT INTO page_sections (id, title, subtitle, description, image, link)
+                 VALUES ('admin_security_config', 'Admin Master Security Config', ?, ?, '', '')
+                 ON CONFLICT(id) DO UPDATE SET
+                   subtitle=excluded.subtitle, description=excluded.description, link=''`
+            )
+            .bind(data?.subtitle || DEFAULT_ADMIN_EMAIL, newHash)
+            .run();
 
         return { success: true };
     } catch (err: any) {

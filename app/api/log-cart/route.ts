@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { getD1, generateId } from '@/lib/d1';
 
 export async function POST(req: Request) {
     try {
@@ -9,34 +9,27 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Missing required cart data' }, { status: 400 });
         }
 
-        const supabase = createClient();
+        const d1 = await getD1();
+        if (d1) {
+            const now = new Date().toISOString();
+            const existingCart = await d1
+                .prepare("SELECT id FROM abandoned_carts WHERE email = ? AND status = 'pending'")
+                .bind(email)
+                .first<{ id: string }>();
 
-        // Check if there is already a pending cart for this email
-        const { data: existingCart } = await supabase
-            .from('abandoned_carts')
-            .select('id')
-            .eq('email', email)
-            .eq('status', 'pending')
-            .single();
-
-        if (existingCart) {
-            // Update the existing pending cart
-            const { error: updateError } = await supabase
-                .from('abandoned_carts')
-                .update({ phone, cart_state: cart, updated_at: new Date().toISOString() })
-                .eq('id', existingCart.id);
-
-            if (updateError) {
-                console.error('Failed to update abandoned cart (non-blocking):', updateError);
-            }
-        } else {
-            // Insert a completely new pending cart
-            const { error: insertError } = await supabase
-                .from('abandoned_carts')
-                .insert([{ email, phone, cart_state: cart, status: 'pending' }]);
-
-            if (insertError) {
-                console.error('Failed to insert abandoned cart (non-blocking):', insertError);
+            if (existingCart) {
+                await d1
+                    .prepare('UPDATE abandoned_carts SET phone = ?, cart_state = ?, updated_at = ? WHERE id = ?')
+                    .bind(phone || null, JSON.stringify(cart), now, existingCart.id)
+                    .run();
+            } else {
+                await d1
+                    .prepare(
+                        `INSERT INTO abandoned_carts (id, email, phone, cart_state, status, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, 'pending', ?, ?)`
+                    )
+                    .bind(generateId('cart_'), email, phone || null, JSON.stringify(cart), now, now)
+                    .run();
             }
         }
 

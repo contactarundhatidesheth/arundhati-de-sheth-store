@@ -2,46 +2,43 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { getSupabaseAdmin as getAdminClient } from '@/utils/supabase-admin';
+import { requireD1, mapProductRow, safeJsonParse } from '@/lib/d1';
 import { saveUpload } from '@/lib/upload';
 
 // --- PRODUCTS ---
 export async function updateProductInventory(id: string, stock: number, isMadeToOrder?: boolean) {
-  const supabase = getAdminClient();
-  const { data: product } = await supabase.from('products').select('specs, in_stock').eq('id', id).single();
-  const existingSpecs = (product?.specs as Record<string, any>) || {};
+  try {
+    const d1 = await requireD1();
+    const row = await d1.prepare('SELECT specs, in_stock FROM products WHERE id = ?').bind(id).first();
+    const existingSpecs = safeJsonParse<Record<string, any>>(row?.specs, {});
 
-  const updatedSpecs = {
-    ...existingSpecs,
-    stock: Number(stock) >= 0 ? Number(stock) : 0,
-    ...(typeof isMadeToOrder === 'boolean' ? { isMadeToOrder } : {})
-  };
+    const updatedSpecs = {
+      ...existingSpecs,
+      stock: Number(stock) >= 0 ? Number(stock) : 0,
+      ...(typeof isMadeToOrder === 'boolean' ? { isMadeToOrder } : {})
+    };
 
-  const willBeInStock = (updatedSpecs.stock > 0) || Boolean(updatedSpecs.isMadeToOrder);
+    const willBeInStock = (updatedSpecs.stock > 0) || Boolean(updatedSpecs.isMadeToOrder);
 
-  const { error } = await supabase
-    .from('products')
-    .update({
-      specs: updatedSpecs,
-      in_stock: willBeInStock
-    })
-    .eq('id', id);
+    await d1
+      .prepare('UPDATE products SET specs = ?, in_stock = ? WHERE id = ?')
+      .bind(JSON.stringify(updatedSpecs), willBeInStock ? 1 : 0, id)
+      .run();
 
-  if (error) {
+    revalidatePath('/admin/products');
+    revalidatePath('/category/[category]');
+    revalidatePath('/collections');
+    revalidatePath('/');
+    return { success: true };
+  } catch (error: any) {
     console.error("Failed to update product inventory:", error);
     return { success: false, error: error.message };
   }
-
-  revalidatePath('/admin/products');
-  revalidatePath('/category/[category]');
-  revalidatePath('/collections');
-  revalidatePath('/');
-  return { success: true };
 }
 
 export async function deleteProduct(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('products').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM products WHERE id = ?').bind(id).run();
   revalidatePath('/admin/products');
   revalidatePath('/category/[category]');
   revalidatePath('/collections');
@@ -50,21 +47,25 @@ export async function deleteProduct(id: string) {
 }
 
 export async function removeOptionFromGlobal(field: string, optionToRemove: string) {
-  const supabase = getAdminClient();
-  const { data: products } = await supabase.from('products').select('*');
-  if (!products) return { success: false };
+  if (!['metal', 'category', 'collection'].includes(field)) {
+    return { success: false };
+  }
+  const d1 = await requireD1();
+  const res = await d1.prepare('SELECT id, metal, category, collection FROM products').all();
+  const products = res.results || [];
 
+  const stmts = [];
   for (const p of products) {
     let changed = false;
     let newValue = p[field] || '';
 
-    if (field === 'metal') { // metal supports multiple comma separated values
+    if (field === 'metal') {
       const arr = newValue.split(',').map((s: string) => s.trim()).filter(Boolean);
       if (arr.includes(optionToRemove)) {
         newValue = arr.filter((x: string) => x !== optionToRemove).join(', ');
         changed = true;
       }
-    } else { // category, collection are single value fields
+    } else {
       if (newValue.trim() === optionToRemove.trim()) {
         newValue = '';
         changed = true;
@@ -72,9 +73,12 @@ export async function removeOptionFromGlobal(field: string, optionToRemove: stri
     }
 
     if (changed) {
-      // Upsert the whole product or update just the field
-      await supabase.from('products').update({ [field]: newValue }).eq('id', p.id);
+      stmts.push(d1.prepare(`UPDATE products SET ${field} = ? WHERE id = ?`).bind(newValue, p.id));
     }
+  }
+
+  for (let i = 0; i < stmts.length; i += 40) {
+    await d1.batch(stmts.slice(i, i + 40));
   }
 
   revalidatePath('/admin/products');
@@ -85,13 +89,12 @@ export async function removeOptionFromGlobal(field: string, optionToRemove: stri
 }
 
 export async function saveProduct(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const imageInputs = formData.get('images') as string;
   let parsedImages = imageInputs ? imageInputs.split(',').map(s => s.trim()).filter(Boolean) : [];
 
-  // Robust parsing to catch multiple or single files depending on how the server parses multipart form data
   const files: File[] = [];
   const multiFiles = formData.getAll('imageFiles');
   if (multiFiles && multiFiles.length > 0) {
@@ -110,12 +113,12 @@ export async function saveProduct(formData: FormData) {
   }
 
   if (uploadedUrls.length > 0) {
-    // Bring newly uploaded to front, followed by old parsed images
     parsedImages = [...uploadedUrls, ...parsedImages];
   }
 
   const submittedTags = formData.get('tags') ? (formData.get('tags') as string).split(',').map(t => t.trim()).filter(Boolean) : [];
-  if (formData.get('isActive') !== 'on') {
+  const isActive = formData.get('isActive') === 'on';
+  if (!isActive) {
     if (!submittedTags.includes('_HIDDEN')) submittedTags.push('_HIDDEN');
   } else {
     const idx = submittedTags.indexOf('_HIDDEN');
@@ -128,52 +131,85 @@ export async function saveProduct(formData: FormData) {
   const leadTime = (formData.get('leadTime') as string || '2–3 weeks').trim();
   const inStock = stock > 0 || isMadeToOrder;
 
-  const payload = {
-    id: id || Date.now().toString(),
-    handle: ((formData.get('handle') as string) || Date.now().toString()).trim(),
-    title: formData.get('title') as string,
-    description: formData.get('description') as string,
-    price: Number(formData.get('price')),
-    category: formData.get('category') as string,
-    metal: formData.get('metal') as string,
-    collection: formData.get('collection') as string,
-    tags: submittedTags,
-    images: parsedImages,
-    is_new: formData.get('isNew') === 'on',
-    is_price_on_request: formData.get('isPriceOnRequest') === 'on',
-    in_stock: inStock,
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999,
-    specs: {
-      purity: formData.get('purity') as string || '',
-      weight: formData.get('weight') as string || '',
-      dimensions: formData.get('dimensions') as string || '',
-      gemstones: formData.get('gemstones') as string || '',
-      careInstructions: formData.get('careInstructions') as string || '',
-      customSpecs: formData.get('customSpecs') as string || '',
-      stock,
-      isMadeToOrder,
-      leadTime
-    }
+  const productId = id || Date.now().toString();
+  const handle = ((formData.get('handle') as string) || Date.now().toString()).trim();
+  const specs = {
+    purity: formData.get('purity') as string || '',
+    weight: formData.get('weight') as string || '',
+    dimensions: formData.get('dimensions') as string || '',
+    gemstones: formData.get('gemstones') as string || '',
+    careInstructions: formData.get('careInstructions') as string || '',
+    customSpecs: formData.get('customSpecs') as string || '',
+    stock,
+    isMadeToOrder,
+    leadTime
   };
 
-  const { error } = await supabase.from('products').upsert(payload);
-  if (error) {
-    console.error("Failed to insert product:", error);
-    throw new Error(error.message);
+  let existingBespoke = 0;
+  let existingCompareAt: number | null = null;
+  if (id) {
+    const prev = await d1.prepare('SELECT is_bespoke, compare_at_price FROM products WHERE id = ?').bind(id).first();
+    if (prev) {
+      existingBespoke = Number(prev.is_bespoke) || 0;
+      existingCompareAt = prev.compare_at_price ?? null;
+    }
   }
+
+  await d1
+    .prepare(
+      `INSERT INTO products (id, handle, title, description, price, compare_at_price, category, metal, collection, tags, images, specs, is_new, is_bespoke, is_price_on_request, in_stock, is_active, sequence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         handle=excluded.handle,
+         title=excluded.title,
+         description=excluded.description,
+         price=excluded.price,
+         category=excluded.category,
+         metal=excluded.metal,
+         collection=excluded.collection,
+         tags=excluded.tags,
+         images=excluded.images,
+         specs=excluded.specs,
+         is_new=excluded.is_new,
+         is_price_on_request=excluded.is_price_on_request,
+         in_stock=excluded.in_stock,
+         is_active=excluded.is_active,
+         sequence=excluded.sequence`
+    )
+    .bind(
+      productId,
+      handle,
+      formData.get('title') as string,
+      formData.get('description') as string || '',
+      Number(formData.get('price')) || 0,
+      existingCompareAt,
+      formData.get('category') as string || '',
+      formData.get('metal') as string || '',
+      formData.get('collection') as string || '',
+      JSON.stringify(submittedTags),
+      JSON.stringify(parsedImages),
+      JSON.stringify(specs),
+      formData.get('isNew') === 'on' ? 1 : 0,
+      existingBespoke,
+      formData.get('isPriceOnRequest') === 'on' ? 1 : 0,
+      inStock ? 1 : 0,
+      isActive ? 1 : 0,
+      formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+    )
+    .run();
 
   revalidatePath('/admin/products');
   revalidatePath('/category/[category]');
   revalidatePath('/collections');
   revalidatePath('/');
-  revalidatePath('/product/' + payload.handle);
+  revalidatePath('/product/' + handle);
   redirect('/admin/products');
 }
 
 // --- CATALOGUES ---
 export async function deleteCatalogue(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('catalogues').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM catalogues WHERE id = ?').bind(id).run();
   revalidatePath('/admin/catalogues');
   revalidatePath('/collections');
   revalidatePath('/');
@@ -181,7 +217,7 @@ export async function deleteCatalogue(id: string) {
 }
 
 export async function saveCatalogue(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const imageFile = formData.get('imageFile') as File | null;
@@ -190,19 +226,25 @@ export async function saveCatalogue(formData: FormData) {
     finalImageUrl = await saveUpload(imageFile);
   }
 
-  const payload = {
-    id: id || Date.now().toString(),
-    title: formData.get('title') as string,
-    description: formData.get('description') as string,
-    image: finalImageUrl,
-    link: formData.get('link') as string,
-    year: formData.get('year') as string,
-    featured: formData.get('featured') === 'on',
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
-  };
-
-  const { error } = await supabase.from('catalogues').upsert(payload);
-  if (error) throw new Error(error.message);
+  await d1
+    .prepare(
+      `INSERT INTO catalogues (id, title, description, image, link, year, featured, sequence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title=excluded.title, description=excluded.description, image=excluded.image,
+         link=excluded.link, year=excluded.year, featured=excluded.featured, sequence=excluded.sequence`
+    )
+    .bind(
+      id || Date.now().toString(),
+      formData.get('title') as string,
+      formData.get('description') as string || '',
+      finalImageUrl || '',
+      formData.get('link') as string || '',
+      formData.get('year') as string || '',
+      formData.get('featured') === 'on' ? 1 : 0,
+      formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+    )
+    .run();
 
   revalidatePath('/admin/catalogues');
   revalidatePath('/collections');
@@ -212,8 +254,8 @@ export async function saveCatalogue(formData: FormData) {
 
 // --- BLOGS ---
 export async function deleteBlog(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('blogs').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM blogs WHERE id = ?').bind(id).run();
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');
   revalidatePath('/');
@@ -221,7 +263,7 @@ export async function deleteBlog(id: string) {
 }
 
 export async function saveBlog(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const imageFile = formData.get('imageFile') as File | null;
@@ -230,18 +272,28 @@ export async function saveBlog(formData: FormData) {
     finalImageUrl = await saveUpload(imageFile);
   }
 
-  const payload = {
-    id: id || Date.now().toString(),
-    publication: formData.get('publication') as string,
-    date: formData.get('date') as string,
-    title: formData.get('title') as string,
-    excerpt: (formData.get('excerpt') as string) + '|||' + (formData.get('link') as string || ''),
-    image: finalImageUrl,
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
-  };
+  const linkVal = (formData.get('link') as string) || '';
+  const excerptVal = (formData.get('excerpt') as string || '') + '|||' + linkVal;
 
-  const { error } = await supabase.from('blogs').upsert(payload);
-  if (error) throw new Error(error.message);
+  await d1
+    .prepare(
+      `INSERT INTO blogs (id, publication, date, title, excerpt, image, link, sequence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         publication=excluded.publication, date=excluded.date, title=excluded.title,
+         excerpt=excluded.excerpt, image=excluded.image, link=excluded.link, sequence=excluded.sequence`
+    )
+    .bind(
+      id || Date.now().toString(),
+      formData.get('publication') as string || '',
+      formData.get('date') as string || '',
+      formData.get('title') as string,
+      excerptVal,
+      finalImageUrl || '',
+      linkVal,
+      formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+    )
+    .run();
 
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');
@@ -251,22 +303,22 @@ export async function saveBlog(formData: FormData) {
 
 // --- TESTIMONIALS ---
 export async function deleteTestimonial(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('testimonials').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM testimonials WHERE id = ?').bind(id).run();
   revalidatePath('/admin/testimonials');
   revalidatePath('/');
   return { success: true };
 }
 
 export async function deleteInquiry(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('contact_inquiries').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM contact_inquiries WHERE id = ?').bind(id).run();
   revalidatePath('/admin/inquiries');
   return { success: true };
 }
 
 export async function saveTestimonial(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const imageFile = formData.get('imageFile') as File | null;
@@ -275,28 +327,33 @@ export async function saveTestimonial(formData: FormData) {
     finalImageUrl = await saveUpload(imageFile);
   }
 
-  const payload = {
-    id: id || Date.now().toString(),
-    quote: formData.get('quote') as string,
-    author: formData.get('author') as string,
-    location: formData.get('location') as string,
-    image: finalImageUrl || '',
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
-  };
-
-  const { error } = await supabase.from('testimonials').upsert(payload);
-  if (error) throw new Error(error.message);
+  await d1
+    .prepare(
+      `INSERT INTO testimonials (id, quote, author, location, image, sequence)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         quote=excluded.quote, author=excluded.author, location=excluded.location,
+         image=excluded.image, sequence=excluded.sequence`
+    )
+    .bind(
+      id || Date.now().toString(),
+      formData.get('quote') as string || '',
+      formData.get('author') as string,
+      formData.get('location') as string || '',
+      finalImageUrl || '',
+      formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+    )
+    .run();
 
   revalidatePath('/admin/testimonials');
   revalidatePath('/');
   redirect('/admin/testimonials');
 }
 
-
 // --- TIMELINE EVENTS ---
 export async function deleteTimelineEvent(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('timeline_events').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM timeline_events WHERE id = ?').bind(id).run();
   revalidatePath('/admin/timeline');
   revalidatePath('/timeline');
   revalidatePath('/');
@@ -304,13 +361,12 @@ export async function deleteTimelineEvent(id: string) {
 }
 
 export async function saveTimelineEvent(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const imageInputs = formData.get('images') as string;
   let parsedImages = imageInputs ? imageInputs.split(',').map(s => s.trim()).filter(Boolean) : [];
 
-  // Robust parsing to catch multiple or single files depending on how the server parses multipart form data
   const files: File[] = [];
   const multiFiles = formData.getAll('imageFiles');
   if (multiFiles && multiFiles.length > 0) {
@@ -320,7 +376,6 @@ export async function saveTimelineEvent(formData: FormData) {
     if (singleFile) files.push(singleFile as File);
   }
 
-  // To let the newest uploaded files feature prominently (index 0), unshift them.
   const uploadedUrls: string[] = [];
   for (const file of files) {
     if (file && typeof file.size === 'number' && file.size > 0 && file.name && file.name !== 'undefined') {
@@ -330,22 +385,27 @@ export async function saveTimelineEvent(formData: FormData) {
   }
 
   if (uploadedUrls.length > 0) {
-    // Bring newly uploaded to front, followed by old parsed images
     parsedImages = [...uploadedUrls, ...parsedImages];
   }
 
-  const payload = {
-    id: id || Date.now().toString(),
-    date: formData.get('date') as string,
-    title: formData.get('title') as string,
-    description: formData.get('description') as string,
-    images: parsedImages,
-    link: formData.get('link') as string || null,
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
-  };
-
-  const { error } = await supabase.from('timeline_events').upsert(payload);
-  if (error) throw new Error(error.message);
+  await d1
+    .prepare(
+      `INSERT INTO timeline_events (id, date, title, description, images, link, sequence)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         date=excluded.date, title=excluded.title, description=excluded.description,
+         images=excluded.images, link=excluded.link, sequence=excluded.sequence`
+    )
+    .bind(
+      id || Date.now().toString(),
+      formData.get('date') as string || '',
+      formData.get('title') as string,
+      formData.get('description') as string || '',
+      JSON.stringify(parsedImages),
+      (formData.get('link') as string) || null,
+      formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+    )
+    .run();
 
   revalidatePath('/admin/timeline');
   revalidatePath('/timeline');
@@ -355,25 +415,31 @@ export async function saveTimelineEvent(formData: FormData) {
 
 // --- YOUTUBE VIDEOS ---
 export async function deleteYoutubeVideo(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('youtube_videos').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM youtube_videos WHERE id = ?').bind(id).run();
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');
   return { success: true };
 }
 
 export async function saveYoutubeVideo(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
-  const payload = {
-    id: id || Date.now().toString(),
-    title: formData.get('title') as string,
-    video_id: formData.get('video_id') as string,
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
-  };
-
-  await supabase.from('youtube_videos').upsert(payload);
+  await d1
+    .prepare(
+      `INSERT INTO youtube_videos (id, title, video_id, sequence)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title=excluded.title, video_id=excluded.video_id, sequence=excluded.sequence`
+    )
+    .bind(
+      id || Date.now().toString(),
+      formData.get('title') as string,
+      formData.get('video_id') as string,
+      formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+    )
+    .run();
 
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');
@@ -382,8 +448,8 @@ export async function saveYoutubeVideo(formData: FormData) {
 
 // --- SEEN ON FEATURES ---
 export async function deleteSeenOnFeature(id: string) {
-  const supabase = getAdminClient();
-  await supabase.from('seen_on_features').delete().eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare('DELETE FROM seen_on_features WHERE id = ?').bind(id).run();
   revalidatePath('/admin/blogs');
   revalidatePath('/pages/whats-new');
   revalidatePath('/pages/seen-on/[id]');
@@ -392,7 +458,7 @@ export async function deleteSeenOnFeature(id: string) {
 }
 
 export async function saveSeenOnFeature(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const existingInputs = formData.get('existing_images') as string;
@@ -420,20 +486,27 @@ export async function saveSeenOnFeature(formData: FormData) {
     parsedImages = [...parsedImages, ...uploadedUrls];
   }
 
-  const payload = {
-    id: id || Date.now().toString(),
-    title: formData.get('title') as string || '',
-    subtitle: formData.get('subtitle') as string || '',
-    description: formData.get('description') as string || '',
-    image1: parsedImages.join(','),
-    image2: '',
-    link: formData.get('link') as string || '',
-    sequence: formData.get('sequence') ? parseInt(formData.get('sequence') as string) : 999
-  };
-
-  const { error } = await supabase.from('seen_on_features').upsert(payload);
-  if (error) {
-    return { success: false, error: error.message };
+  try {
+    await d1
+      .prepare(
+        `INSERT INTO seen_on_features (id, title, subtitle, description, image1, image2, link, sequence)
+         VALUES (?, ?, ?, ?, ?, '', ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           title=excluded.title, subtitle=excluded.subtitle, description=excluded.description,
+           image1=excluded.image1, image2='', link=excluded.link, sequence=excluded.sequence`
+      )
+      .bind(
+        id || Date.now().toString(),
+        formData.get('title') as string || '',
+        formData.get('subtitle') as string || '',
+        formData.get('description') as string || '',
+        parsedImages.join(','),
+        formData.get('link') as string || '',
+        formData.get('sequence') ? parseInt(formData.get('sequence') as string, 10) : 999
+      )
+      .run();
+  } catch (err: any) {
+    return { success: false, error: err.message };
   }
 
   revalidatePath('/admin/blogs');
@@ -445,15 +518,20 @@ export async function saveSeenOnFeature(formData: FormData) {
 
 // --- GLOBAL QUICK ACTIONS ---
 export async function updateSequence(collection: string, id: string, sequence: number) {
-  const supabase = getAdminClient();
+  const tableMap: Record<string, string> = {
+    products: 'products',
+    catalogues: 'catalogues',
+    blogs: 'blogs',
+    testimonials: 'testimonials',
+    timelineEvents: 'timeline_events',
+    youtubeVideos: 'youtube_videos',
+    seenOnFeatures: 'seen_on_features'
+  };
+  const table = tableMap[collection];
+  if (!table) return;
 
-  // Note: collection name mapping
-  let table = collection;
-  if (collection === 'timelineEvents') table = 'timeline_events';
-  if (collection === 'youtubeVideos') table = 'youtube_videos';
-  if (collection === 'seenOnFeatures') table = 'seen_on_features';
-
-  await supabase.from(table).update({ sequence }).eq('id', id);
+  const d1 = await requireD1();
+  await d1.prepare(`UPDATE ${table} SET sequence = ? WHERE id = ?`).bind(sequence, id).run();
 
   if (collection === 'products') {
     revalidatePath('/admin/products');
@@ -480,7 +558,7 @@ export async function updateSequence(collection: string, id: string, sequence: n
 
 // --- PAGE SECTIONS ---
 export async function savePageSection(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
 
   const imageFile = formData.get('imageFile') as File | null;
@@ -489,54 +567,32 @@ export async function savePageSection(formData: FormData) {
     finalImageUrl = await saveUpload(imageFile);
   }
 
-  const payload = {
-    id: id,
-    title: formData.get('title') as string || '',
-    subtitle: formData.get('subtitle') as string || '',
-    description: formData.get('description') as string || '',
-    image: finalImageUrl || '',
-    link: formData.get('link') as string || '',
-  };
-
-  const { error } = await supabase.from('page_sections').upsert(payload);
-  if (error) {
-    console.error("Failed to insert page section:", error);
-    throw new Error(error.message);
-  }
+  await d1
+    .prepare(
+      `INSERT INTO page_sections (id, title, subtitle, description, image, link)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title=excluded.title, subtitle=excluded.subtitle, description=excluded.description,
+         image=excluded.image, link=excluded.link`
+    )
+    .bind(
+      id,
+      formData.get('title') as string || '',
+      formData.get('subtitle') as string || '',
+      formData.get('description') as string || '',
+      finalImageUrl || '',
+      formData.get('link') as string || ''
+    )
+    .run();
 
   revalidatePath('/admin/blogs');
   revalidatePath('/press');
   redirect('/admin/blogs');
 }
 
-// Generate presigned upload URL to allow direct client upload of large media (e.g. videos) bypassing Cloudflare 100MB / worker limits
-export async function getDirectUploadUrl(filename: string, fileType: string) {
-  const supabase = getAdminClient();
-  const safeFilename = `${Date.now()}-${filename.replace(/[^a-zA-Z0-9.\-_]/g, '')}`;
-
-  const { data, error } = await supabase.storage
-    .from('media')
-    .createSignedUploadUrl(safeFilename);
-
-  if (error || !data) {
-    throw new Error(error?.message || 'Failed to generate signed upload URL');
-  }
-
-  const { data: { publicUrl } } = supabase.storage
-    .from('media')
-    .getPublicUrl(safeFilename);
-
-  return {
-    signedUrl: data.signedUrl,
-    token: data.token,
-    path: data.path,
-    publicUrl
-  };
-}
-
 // --- BANNER MANAGEMENT ---
 export async function saveBannerSection(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const id = formData.get('id') as string;
   const mediaType = formData.get('mediaType') as string | null;
 
@@ -552,12 +608,10 @@ export async function saveBannerSection(formData: FormData) {
     finalLink = await saveUpload(videoFile);
   }
 
-  // If user explicitly chose Image, clear the video link so video doesn't override image
   if (mediaType === 'image') {
     finalLink = '';
   }
 
-  // Format Google Drive links into streamable direct download URLs if entered
   const formatMediaUrl = (url: string) => {
     if (!url) return '';
     const fileIdMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
@@ -571,20 +625,23 @@ export async function saveBannerSection(formData: FormData) {
     return url;
   };
 
-  const payload = {
-    id: id,
-    title: (formData.get('title') as string) || '',
-    subtitle: (formData.get('subtitle') as string) || '',
-    description: (formData.get('description') as string) || '',
-    image: formatMediaUrl(finalImageUrl),
-    link: formatMediaUrl(finalLink),
-  };
-
-  const { error } = await supabase.from('page_sections').upsert(payload);
-  if (error) {
-    console.error('Failed to update banner section:', error);
-    throw new Error(error.message);
-  }
+  await d1
+    .prepare(
+      `INSERT INTO page_sections (id, title, subtitle, description, image, link)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title=excluded.title, subtitle=excluded.subtitle, description=excluded.description,
+         image=excluded.image, link=excluded.link`
+    )
+    .bind(
+      id,
+      (formData.get('title') as string) || '',
+      (formData.get('subtitle') as string) || '',
+      (formData.get('description') as string) || '',
+      formatMediaUrl(finalImageUrl),
+      formatMediaUrl(finalLink)
+    )
+    .run();
 
   revalidatePath('/admin/banners');
   revalidatePath('/about');
@@ -598,17 +655,15 @@ export async function saveBannerSection(formData: FormData) {
 
 // --- COUPON MANAGEMENT ---
 export async function saveCoupon(formData: FormData) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const rawCode = (formData.get('code') as string || '').trim().toUpperCase();
   if (!rawCode) throw new Error('Coupon code is required');
 
-  const discountType = (formData.get('discountType') as string) || 'PERCENTAGE'; // PERCENTAGE or FIXED
+  const discountType = (formData.get('discountType') as string) || 'PERCENTAGE';
   const discountValue = (formData.get('discountValue') as string) || '10';
   const minOrder = (formData.get('minOrder') as string) || '0';
-  const status = (formData.get('status') as string) || 'active'; // active or inactive
-  const appliesTo = (formData.get('appliesTo') as string) || 'ALL'; // ALL or SELECTED
-
-  // Get selected product IDs
+  const status = (formData.get('status') as string) || 'active';
+  const appliesTo = (formData.get('appliesTo') as string) || 'ALL';
   const applicableProducts = formData.getAll('applicableProducts').map(v => String(v));
 
   const couponId = `coupon_${rawCode}`;
@@ -619,20 +674,16 @@ export async function saveCoupon(formData: FormData) {
     updatedAt: new Date().toISOString()
   });
 
-  const payload = {
-    id: couponId,
-    title: rawCode,
-    subtitle: discountType,
-    description: discountValue,
-    link: status,
-    image: metadata
-  };
-
-  const { error } = await supabase.from('page_sections').upsert(payload);
-  if (error) {
-    console.error('Failed to save coupon:', error);
-    throw new Error(error.message);
-  }
+  await d1
+    .prepare(
+      `INSERT INTO page_sections (id, title, subtitle, description, link, image)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title=excluded.title, subtitle=excluded.subtitle, description=excluded.description,
+         link=excluded.link, image=excluded.image`
+    )
+    .bind(couponId, rawCode, discountType, discountValue, status, metadata)
+    .run();
 
   revalidatePath('/admin/coupons');
   revalidatePath('/cart');
@@ -640,19 +691,19 @@ export async function saveCoupon(formData: FormData) {
 }
 
 export async function deleteCoupon(code: string) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const couponId = code.startsWith('coupon_') ? code : `coupon_${code.trim().toUpperCase()}`;
-  await supabase.from('page_sections').delete().eq('id', couponId);
+  await d1.prepare('DELETE FROM page_sections WHERE id = ?').bind(couponId).run();
   revalidatePath('/admin/coupons');
   revalidatePath('/cart');
   return { success: true };
 }
 
 export async function toggleCouponStatus(code: string, currentStatus: string) {
-  const supabase = getAdminClient();
+  const d1 = await requireD1();
   const couponId = code.startsWith('coupon_') ? code : `coupon_${code.trim().toUpperCase()}`;
   const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
-  await supabase.from('page_sections').update({ link: newStatus }).eq('id', couponId);
+  await d1.prepare('UPDATE page_sections SET link = ? WHERE id = ?').bind(newStatus, couponId).run();
   revalidatePath('/admin/coupons');
   revalidatePath('/cart');
   return { success: true };
